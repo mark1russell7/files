@@ -9,12 +9,14 @@ npm install @mark1russell7/files
 ## Paths
 
 ```ts
-import { expandHome, findUp, isInside, resolvePath, toPosix } from "@mark1russell7/files";
+import { expandHome, findUp, isInside, resolvePath, samePath, toPosix } from "@mark1russell7/files";
 
 expandHome("~/notes");                  // the home folder joined with "notes"
 resolvePath("~/a", "/work");            // resolve() after expandHome
 isInside("/work", "/work/..x/a");       // true: "..x" is a name, not the parent
 isInside("/work", "/work2");            // false
+isInside("/srv/A", "/srv/a", "linux");  // false: the rules of Linux, also on a Windows host
+samePath("C:\\Git\\", "c:\\git", "win32"); // true: on Windows, the case and an end separator are not significant
 toPosix("a\\b", "\\");                  // "a/b"
 findUp("package.json", process.cwd());  // the nearest file of the name, or null
 ```

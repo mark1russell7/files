@@ -24,6 +24,7 @@ isGlob: build/glob.d.ts#isGlob
 isInside: build/paths.d.ts#isInside
 matchesGlob: build/glob.d.ts#matchesGlob
 resolvePath: build/paths.d.ts#resolvePath
+samePath: build/paths.d.ts#samePath
 toPosix: build/paths.d.ts#toPosix
 walk: build/walk.d.ts#walk
 
@@ -135,10 +136,13 @@ export declare function expandHome(path: string, home?: string): string;
 export declare function findUp(name: string, from: string): string | null;
 
 ### build/paths.d.ts#isInside
-export declare function isInside(folder: string, path: string): boolean;
+export declare function isInside(folder: string, path: string, platform?: NodeJS.Platform): boolean;
 
 ### build/paths.d.ts#resolvePath
 export declare function resolvePath(path: string, base: string, home?: string): string;
+
+### build/paths.d.ts#samePath
+export declare function samePath(left: string, right: string, platform?: NodeJS.Platform): boolean;
 
 ### build/paths.d.ts#toPosix
 export declare function toPosix(path: string, separator?: string): string;
