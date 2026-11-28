@@ -5,7 +5,7 @@ describe("the entry", () => {
   it("exports the functions of paths, globs and walks", () => {
     expect(Object.keys(entry).sort()).toEqual([
       "SKIPPED_FOLDERS", "expandHome", "findEntries", "findEntriesAsync", "findFiles", "findFilesAsync", "findUp", "globBase", "globToRegExp", "isGlob", "isInside",
-      "matchesGlob", "resolvePath", "toPosix", "walk",
+      "matchesGlob", "resolvePath", "samePath", "toPosix", "walk",
     ]);
   });
 });

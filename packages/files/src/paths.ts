@@ -5,7 +5,7 @@
 
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, resolve, sep, win32, type PlatformPath } from "node:path";
 
 /**
  * This function replaces a leading `~` with the home folder: `~` becomes `home`, and `~/a` or `~\a`
@@ -22,13 +22,37 @@ export function resolvePath(path: string, base: string, home: string = homedir()
   return resolve(base, expandHome(path, home));
 }
 
+/** The path rules of a platform: `win32` for Windows, `posix` for the other systems. */
+function rulesOf(platform: NodeJS.Platform): PlatformPath {
+  return platform === "win32" ? win32 : posix;
+}
+
+/**
+ * This function removes the long-path prefix of Windows. `\\?\C:\a` becomes `C:\a`, and `\\?\UNC\server\share`
+ * becomes `\\server\share`. On the other systems, the path does not change.
+ */
+function withoutLongPrefix(path: string, platform: NodeJS.Platform): string {
+  if (platform !== "win32") return path;
+  return path.replace(/^\\\\\?\\UNC\\/iu, "\\\\").replace(/^\\\\\?\\/u, "");
+}
+
 /**
  * This function tells if `path` is `folder` or a path in `folder`. The two paths are absolute.
- * On Windows, the case of the letters is not significant.
+ * The rules of `platform` apply, also on a host of another system. The default is the system of the host.
+ * On Windows, the case of the letters, the separator (`\` or `/`) and the long-path prefix `\\?\` are not significant.
  */
-export function isInside(folder: string, path: string): boolean {
-  const rel = relative(folder, path);
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+export function isInside(folder: string, path: string, platform: NodeJS.Platform = process.platform): boolean {
+  const rules = rulesOf(platform);
+  const rel = rules.relative(withoutLongPrefix(folder, platform), withoutLongPrefix(path, platform));
+  return rel === "" || (!rules.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${rules.sep}`));
+}
+
+/**
+ * This function tells if the two absolute paths name the same file or folder. A separator at the end is not significant.
+ * The rules of `platform` apply, as in `isInside`.
+ */
+export function samePath(left: string, right: string, platform: NodeJS.Platform = process.platform): boolean {
+  return rulesOf(platform).relative(withoutLongPrefix(left, platform), withoutLongPrefix(right, platform)) === "";
 }
 
 /**

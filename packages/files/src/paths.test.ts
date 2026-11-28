@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { expandHome, findUp, isInside, resolvePath, toPosix } from "./paths.ts";
+import { expandHome, findUp, isInside, resolvePath, samePath, toPosix } from "./paths.ts";
 
 const HOME = resolve("/home/user");
 
@@ -37,6 +37,51 @@ describe("isInside", () => {
     expect(isInside(root, root)).toBe(true);
     expect(isInside(root, `${root}2`)).toBe(false);
     expect(isInside(root, join(root, "a", "b"))).toBe(true);
+  });
+});
+
+// AL-227 of alerts: a check of linux paths on a Windows host used the rules of Windows. Each case runs here under the
+// rules of the two systems, by the parameter, thus the result does not change with the system of the host.
+type Case = readonly [folder: string, path: string, inside: boolean, same: boolean];
+const CASES: Readonly<Record<"linux" | "win32", readonly Case[]>> = {
+  linux: [
+    ["/x/live-a", "/x/live-a/node_modules/pkg", true, false],
+    ["/x/live-a", "/x/live-a", true, true],
+    ["/x/live-a", "/x/live-a/", true, true],
+    ["/x/live", "/x/live-a/node_modules", false, false],
+    ["/x/live-a", "/x/live/node_modules", false, false],
+    ["/x/live-a", "/x/live-a/..x", true, false],
+    ["/x/live-a", "/x/live-a/../b", false, false],
+    ["/srv/Live-a", "/srv/live-a", false, false],
+    ["/x", "/", false, false],
+  ],
+  win32: [
+    ["D:\\git\\live-a", "\\\\?\\d:\\GIT\\live-a\\node_modules\\pkg", true, false],
+    ["D:\\git\\live-a", "D:\\git\\live\\node_modules\\pkg", false, false],
+    ["C:\\Git\\Live-A\\", "\\\\?\\c:\\git\\live-a", true, true],
+    ["D:\\git\\live-a", "D:/git/live-a/node_modules", true, false],
+    ["D:\\git\\live-a", "E:\\git\\live-a", false, false],
+    ["\\\\server\\share\\a", "\\\\?\\UNC\\server\\share\\a\\b", true, false],
+    ["\\\\server\\share\\a", "\\\\?\\UNC\\Server\\Share\\A", true, true],
+    ["D:\\git\\live-a", "D:\\git\\live-a\\..x", true, false],
+  ],
+};
+
+describe("isInside and samePath under the rules of each system", () => {
+  for (const platform of ["linux", "win32"] as const) {
+    for (const [folder, path, inside, same] of CASES[platform]) {
+      it(`${platform}: ${folder} and ${path}`, () => {
+        expect(isInside(folder, path, platform)).toBe(inside);
+        expect(samePath(folder, path, platform)).toBe(same);
+        expect(samePath(path, folder, platform)).toBe(same);
+      });
+    }
+  }
+
+  it("uses the rules of the host when no platform is given", () => {
+    const root = resolve("/work/root");
+    expect(isInside(root, join(root, "a"))).toBe(isInside(root, join(root, "a"), process.platform));
+    expect(samePath(root, `${root}${sep}`)).toBe(true);
   });
 });
 
