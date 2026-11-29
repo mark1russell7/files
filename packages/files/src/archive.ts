@@ -9,9 +9,13 @@
  * more than one disk, encrypted entries and the other methods of compression.
  *
  * An entry has a name, its bytes and its time of change. The readers of other archive formats give the same entry.
+ *
+ * For a large entry, `listZipEntries` gives the records without their bytes. `streamZipEntry` gives the bytes of one
+ * entry as chunks, with `node:zlib` and `node:stream`, and keeps only one chunk in memory.
  */
 
-import { deflateRawSync, inflateRawSync } from "node:zlib";
+import { Readable } from "node:stream";
+import { createInflateRaw, deflateRawSync, inflateRawSync } from "node:zlib";
 
 /** One file of an archive. */
 export interface ArchiveEntry {
@@ -96,15 +100,25 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-/** This function gives the CRC-32 of `bytes`, as ZIP, gzip and PNG use it. */
-export function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
+/** The start value of an incremental CRC-32. */
+const CRC_START = 0xffffffff;
+
+/** This function adds `bytes` to the incremental CRC-32 `c`. The CRC-32 is `(c ^ 0xffffffff) >>> 0` at the end. */
+function crcUpdate(c: number, bytes: Uint8Array): number {
   for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+  return c;
 }
 
+/** This function gives the CRC-32 of `bytes`, as ZIP, gzip and PNG use it. */
+export function crc32(bytes: Uint8Array): number {
+  return (crcUpdate(CRC_START, bytes) ^ 0xffffffff) >>> 0;
+}
+
+/** A failed result of a read, a list or a stream. */
+type Failure = { readonly ok: false; readonly error: ArchiveError };
+
 /** This function gives a failed result. */
-function fail(kind: ArchiveErrorKind, message: string, entry?: string): ArchiveResult {
+function fail(kind: ArchiveErrorKind, message: string, entry?: string): Failure {
   return { ok: false, error: entry === undefined ? { kind, message } : { kind, message, entry } };
 }
 
@@ -157,7 +171,70 @@ function findEnd(view: DataView): number {
 export function readZipEntries(bytes: Uint8Array, limits: ArchiveLimits = {}): ArchiveResult {
   const entryLimit = limits.entryBytes ?? DEFAULT_ARCHIVE_LIMITS.entryBytes;
   const totalLimit = limits.totalBytes ?? DEFAULT_ARCHIVE_LIMITS.totalBytes;
-  const countLimit = limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries;
+  const directory = readDirectory(bytes, limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries);
+  if (!directory.ok) return directory;
+  const entries: ArchiveEntry[] = [];
+  let total = 0;
+  for (const step of centralRecords(directory)) {
+    if (!step.ok) return step;
+    const { record } = step;
+    const refused = refuseRecord(record);
+    if (refused !== null) return refused;
+    if (isFolder(record)) continue;
+    const { name, size, crc } = record;
+    if (size > entryLimit) return fail("limit", `The entry has ${size} bytes, more than the limit of ${entryLimit}.`, name);
+    if (total + size > totalLimit) return fail("limit", `The entries have more than the limit of ${totalLimit} bytes.`, name);
+    const located = entryData(directory, record);
+    if (!located.ok) return located;
+    const { data } = located;
+
+    let content: Uint8Array;
+    if (record.method === 0) {
+      content = data.slice();
+    } else {
+      try {
+        // One byte more than the size lets the reader see data that is too long, and it stops a zip bomb at that size.
+        content = new Uint8Array(inflateRawSync(data, { maxOutputLength: size + 1 }));
+      } catch (error) {
+        if (error instanceof RangeError) return fail("size", `The entry inflates to more than its size of ${size} bytes.`, name);
+        return fail("inflate", "The deflated data of the entry is not valid.", name);
+      }
+    }
+    if (content.byteLength !== size) return fail("size", `The entry has ${content.byteLength} bytes, not its size of ${size} bytes.`, name);
+    if (crc32(content) !== crc) return fail("crc", "The CRC-32 of the entry is not the CRC-32 of the central directory.", name);
+    total += size;
+    entries.push({ name, bytes: content, modified: record.modified });
+  }
+  return { ok: true, entries };
+}
+
+/** The central directory of an archive, after the checks of its end record. */
+interface Directory {
+  readonly ok: true;
+  readonly bytes: Uint8Array;
+  readonly view: DataView;
+  /** The offset of the end record. */
+  readonly end: number;
+  /** The count of central records. */
+  readonly count: number;
+  /** The offset of the first central record. */
+  readonly start: number;
+}
+
+/** One record of the central directory, before the checks of its method and its size. */
+interface CentralRecord {
+  readonly name: string;
+  readonly flags: number;
+  readonly method: number;
+  readonly crc: number;
+  readonly compressedSize: number;
+  readonly size: number;
+  readonly localOffset: number;
+  readonly modified: Date | null;
+}
+
+/** This function reads and checks the end record of the archive in `bytes`. */
+function readDirectory(bytes: Uint8Array, countLimit: number): Directory | Failure {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.byteLength < END_SIZE) return fail("not-zip", "The bytes are shorter than the end record of a ZIP archive.");
   const end = findEnd(view);
@@ -177,15 +254,21 @@ export function readZipEntries(bytes: Uint8Array, limits: ArchiveLimits = {}): A
   if (disk !== 0 || centralDisk !== 0 || diskCount !== count) return fail("multi-disk", "The archive is on more than one disk.");
   if (count > countLimit) return fail("limit", `The archive has ${count} entries, more than the limit of ${countLimit}.`);
   if (centralOffset + centralSize > end) return fail("truncated", "The central directory goes past the end record.");
+  return { ok: true, bytes, view, end, count, start: centralOffset };
+}
 
+/**
+ * This generator gives each record of the central directory in its order. After a failed step it gives no more steps.
+ * It also refuses a record with a field of ZIP64.
+ */
+function* centralRecords(directory: Directory): Generator<{ readonly ok: true; readonly record: CentralRecord } | Failure> {
+  const { bytes, view, end, count } = directory;
   const decodeUtf8 = new TextDecoder("utf-8", { fatal: false });
   const decodeLatin1 = new TextDecoder("latin1");
-  const entries: ArchiveEntry[] = [];
-  let total = 0;
-  let at = centralOffset;
+  let at = directory.start;
   for (let index = 0; index < count; index++) {
-    if (at + CENTRAL_SIZE > end) return fail("truncated", `The central record ${index} goes past the central directory.`);
-    if (view.getUint32(at, true) !== CENTRAL_SIGNATURE) return fail("bad-record", `The central record ${index} has a wrong signature.`);
+    if (at + CENTRAL_SIZE > end) return yield fail("truncated", `The central record ${index} goes past the central directory.`);
+    if (view.getUint32(at, true) !== CENTRAL_SIGNATURE) return yield fail("bad-record", `The central record ${index} has a wrong signature.`);
     const flags = view.getUint16(at + 8, true);
     const method = view.getUint16(at + 10, true);
     const time = view.getUint16(at + 12, true);
@@ -198,46 +281,219 @@ export function readZipEntries(bytes: Uint8Array, limits: ArchiveLimits = {}): A
     const commentLength = view.getUint16(at + 32, true);
     const localOffset = view.getUint32(at + 42, true);
     const next = at + CENTRAL_SIZE + nameLength + extraLength + commentLength;
-    if (next > end) return fail("truncated", `The central record ${index} goes past the central directory.`);
+    if (next > end) return yield fail("truncated", `The central record ${index} goes past the central directory.`);
     const rawName = bytes.subarray(at + CENTRAL_SIZE, at + CENTRAL_SIZE + nameLength);
     const name = ((flags & FLAG_UTF8) !== 0 ? decodeUtf8 : decodeLatin1).decode(rawName);
     const modified = extendedTime(view, at + CENTRAL_SIZE + nameLength, extraLength) ?? dosTime(date, time);
     at = next;
-
     if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) {
-      return fail("zip64", "The entry has a field of ZIP64. This reader does not read ZIP64.", name);
+      return yield fail("zip64", "The entry has a field of ZIP64. This reader does not read ZIP64.", name);
     }
-    if ((flags & FLAG_ENCRYPTED) !== 0) return fail("encrypted", "The entry is encrypted.", name);
-    if (method !== 0 && method !== 8) return fail("method", `The entry uses the method of compression ${method}. This reader reads only 0 and 8.`, name);
-    if (name.endsWith("/") && size === 0) continue;
-    if (size > entryLimit) return fail("limit", `The entry has ${size} bytes, more than the limit of ${entryLimit}.`, name);
-    if (total + size > totalLimit) return fail("limit", `The entries have more than the limit of ${totalLimit} bytes.`, name);
-    if (method === 0 && compressedSize !== size) return fail("size", "The stored entry has two different sizes.", name);
+    yield { ok: true, record: { name, flags, method, crc, compressedSize, size, localOffset, modified } };
+  }
+}
 
-    if (localOffset + LOCAL_SIZE > bytes.byteLength) return fail("truncated", "The local header goes past the end of the bytes.", name);
-    if (view.getUint32(localOffset, true) !== LOCAL_SIGNATURE) return fail("bad-record", "The local header has a wrong signature.", name);
-    const dataStart = localOffset + LOCAL_SIZE + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true);
-    if (dataStart + compressedSize > bytes.byteLength) return fail("truncated", "The data of the entry goes past the end of the bytes.", name);
-    const data = bytes.subarray(dataStart, dataStart + compressedSize);
+/** This function gives the error for an encrypted record or a record with an unknown method, or `null`. */
+function refuseRecord(record: CentralRecord): Failure | null {
+  if ((record.flags & FLAG_ENCRYPTED) !== 0) return fail("encrypted", "The entry is encrypted.", record.name);
+  if (record.method !== 0 && record.method !== 8) {
+    return fail("method", `The entry uses the method of compression ${record.method}. This reader reads only 0 and 8.`, record.name);
+  }
+  return null;
+}
 
-    let content: Uint8Array;
-    if (method === 0) {
-      content = data.slice();
-    } else {
-      try {
-        // One byte more than the size lets the reader see data that is too long, and it stops a zip bomb at that size.
-        content = new Uint8Array(inflateRawSync(data, { maxOutputLength: size + 1 }));
-      } catch (error) {
-        if (error instanceof RangeError) return fail("size", `The entry inflates to more than its size of ${size} bytes.`, name);
-        return fail("inflate", "The deflated data of the entry is not valid.", name);
-      }
-    }
-    if (content.byteLength !== size) return fail("size", `The entry has ${content.byteLength} bytes, not its size of ${size} bytes.`, name);
-    if (crc32(content) !== crc) return fail("crc", "The CRC-32 of the entry is not the CRC-32 of the central directory.", name);
-    total += size;
-    entries.push({ name, bytes: content, modified });
+/** This function tells if the record is a folder: a name that ends with `/` and no bytes. */
+function isFolder(record: CentralRecord): boolean {
+  return record.name.endsWith("/") && record.size === 0;
+}
+
+/** This function finds the compressed data of a record after its local header. */
+function entryData(directory: Directory, record: CentralRecord): { readonly ok: true; readonly data: Uint8Array } | Failure {
+  const { bytes, view } = directory;
+  const { name, localOffset, compressedSize } = record;
+  if (record.method === 0 && compressedSize !== record.size) return fail("size", "The stored entry has two different sizes.", name);
+  if (localOffset + LOCAL_SIZE > bytes.byteLength) return fail("truncated", "The local header goes past the end of the bytes.", name);
+  if (view.getUint32(localOffset, true) !== LOCAL_SIGNATURE) return fail("bad-record", "The local header has a wrong signature.", name);
+  const dataStart = localOffset + LOCAL_SIZE + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true);
+  if (dataStart + compressedSize > bytes.byteLength) return fail("truncated", "The data of the entry goes past the end of the bytes.", name);
+  return { ok: true, data: bytes.subarray(dataStart, dataStart + compressedSize) };
+}
+
+/** The record of one file of an archive, from the central directory, without its bytes. */
+export interface ZipEntryInfo {
+  /** The path of the file in the archive, with `/` separators. Join it to a folder only after a check with `isInside`. */
+  readonly name: string;
+  /** The method: 0 (stored) or 8 (deflate). */
+  readonly method: 0 | 8;
+  /** The CRC-32 of the uncompressed bytes. */
+  readonly crc: number;
+  /** The size of the data in the archive. */
+  readonly compressedSize: number;
+  /** The uncompressed size. */
+  readonly size: number;
+  /** The offset of the local header of the entry in the archive. */
+  readonly offset: number;
+  /** The time of the last change of the file, or `null` when the archive has no valid time. */
+  readonly modified: Date | null;
+}
+
+/** The result of a list: the records, or the error that stopped the list. */
+export type ZipListResult = { readonly ok: true; readonly entries: readonly ZipEntryInfo[] } | { readonly ok: false; readonly error: ArchiveError };
+
+/** This function gives the public record of a central record that passed `refuseRecord`. */
+function entryInfo(record: CentralRecord): ZipEntryInfo {
+  const { name, crc, compressedSize, size, localOffset, modified } = record;
+  return { name, method: record.method === 0 ? 0 : 8, crc, compressedSize, size, offset: localOffset, modified };
+}
+
+/**
+ * This function gives the record of each file of the ZIP archive in `bytes`, in the order of the central directory. It
+ * inflates no data and reads no local header. It does not give folder entries.
+ *
+ * The function refuses the same archives as `readZipEntries`, and it applies only the limit `entries`. The names and the
+ * times are the same as the names and the times of `readZipEntries`.
+ */
+export function listZipEntries(bytes: Uint8Array, limits: Pick<ArchiveLimits, "entries"> = {}): ZipListResult {
+  const directory = readDirectory(bytes, limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries);
+  if (!directory.ok) return directory;
+  const entries: ZipEntryInfo[] = [];
+  for (const step of centralRecords(directory)) {
+    if (!step.ok) return step;
+    const refused = refuseRecord(step.record);
+    if (refused !== null) return refused;
+    if (!isFolder(step.record)) entries.push(entryInfo(step.record));
   }
   return { ok: true, entries };
+}
+
+/** The limits of one stream. Each limit counts uncompressed bytes. */
+export interface ZipStreamLimits {
+  /** The largest uncompressed size of the entry. The default is `DEFAULT_ZIP_STREAM_LIMITS.entryBytes`. */
+  readonly entryBytes?: number | undefined;
+  /** The largest count of entries in the central directory. The default is `DEFAULT_ZIP_STREAM_LIMITS.entries`. */
+  readonly entries?: number | undefined;
+}
+
+/** The default limits of a stream: 2 GiB for the entry, and 65,535 entries. A stream keeps only one chunk in memory. */
+export const DEFAULT_ZIP_STREAM_LIMITS: { readonly entryBytes: number; readonly entries: number } = Object.freeze({
+  entryBytes: 2 * 1024 * 1024 * 1024,
+  entries: 0xffff,
+});
+
+/** The error of a stream when the archive has no file of the name. */
+export interface ZipMissingEntry {
+  readonly kind: "missing";
+  /** The cause, in one sentence. */
+  readonly message: string;
+  /** The name that the archive does not have. */
+  readonly entry: string;
+}
+
+/**
+ * The result of the start of a stream: the record and the chunks of the entry, or the error that stopped the start.
+ * The iterator of `chunks` throws an `ArchiveStreamError` when the data of the entry is not valid.
+ */
+export type ZipStreamResult =
+  | { readonly ok: true; readonly entry: ZipEntryInfo; readonly chunks: AsyncIterable<Uint8Array> }
+  | { readonly ok: false; readonly error: ArchiveError | ZipMissingEntry };
+
+/** The error that the iterator of `chunks` throws. Its field `error` has the kind `inflate`, `size` or `crc`. */
+export class ArchiveStreamError extends Error {
+  /** The typed error of the stream. */
+  readonly error: ArchiveError;
+
+  constructor(error: ArchiveError) {
+    super(error.message);
+    this.name = "ArchiveStreamError";
+    this.error = error;
+  }
+}
+
+/** The size of each chunk of a stored entry, and of each part of the deflated data that goes into the inflater. */
+const STREAM_CHUNK = 64 * 1024;
+const INFLATE_INPUT = 16 * 1024;
+
+/**
+ * This function starts a stream of the uncompressed bytes of the file `name` of the ZIP archive in `bytes`. The stream
+ * inflates one part at a time, thus memory does not hold the whole entry.
+ *
+ * The function checks the archive and the record of the entry before the stream starts. It does not throw on bad input.
+ * It gives a typed error, or the kind `missing` when no file has the name. It takes the first file of the name in the
+ * order of the central directory.
+ *
+ * The iterator of `chunks` checks the size and the CRC-32 of the entry incrementally. When a check fails, it throws an
+ * `ArchiveStreamError`. Thus the caller gets the bytes before the checks end. Use the data only after the loop ends
+ * without an error. A `break` from the loop stops the inflater and releases it. Each loop over `chunks` starts a new stream.
+ */
+export function streamZipEntry(bytes: Uint8Array, name: string, limits: ZipStreamLimits = {}): ZipStreamResult {
+  const entryLimit = limits.entryBytes ?? DEFAULT_ZIP_STREAM_LIMITS.entryBytes;
+  const directory = readDirectory(bytes, limits.entries ?? DEFAULT_ZIP_STREAM_LIMITS.entries);
+  if (!directory.ok) return directory;
+  let found: CentralRecord | undefined;
+  for (const step of centralRecords(directory)) {
+    if (!step.ok) return step;
+    if (step.record.name === name && !isFolder(step.record)) {
+      found = step.record;
+      break;
+    }
+  }
+  if (found === undefined) return { ok: false, error: { kind: "missing", message: "The archive has no file of the name.", entry: name } };
+  const record = found;
+  const refused = refuseRecord(record);
+  if (refused !== null) return refused;
+  if (record.size > entryLimit) return fail("limit", `The entry has ${record.size} bytes, more than the limit of ${entryLimit}.`, name);
+  const located = entryData(directory, record);
+  if (!located.ok) return located;
+  const { data } = located;
+  return { ok: true, entry: entryInfo(record), chunks: { [Symbol.asyncIterator]: () => entryChunks(data, record) } };
+}
+
+/** This generator gives the parts of `data` of at most `size` bytes. Each part is a view, not a copy. */
+function* parts(data: Uint8Array, size: number): Generator<Uint8Array> {
+  for (let at = 0; at < data.byteLength; at += size) yield data.subarray(at, at + size);
+}
+
+/** This function gives the error of a stream for the entry of `record`. */
+function streamError(kind: ArchiveErrorKind, message: string, record: CentralRecord): ArchiveStreamError {
+  return new ArchiveStreamError({ kind, message, entry: record.name });
+}
+
+/** This generator gives the uncompressed chunks of the entry, and it checks the size and the CRC-32 at the end. */
+async function* entryChunks(data: Uint8Array, record: CentralRecord): AsyncGenerator<Uint8Array, void, undefined> {
+  const { size } = record;
+  let crc = CRC_START;
+  let count = 0;
+  if (record.method === 0) {
+    for (const part of parts(data, STREAM_CHUNK)) {
+      const chunk = part.slice();
+      crc = crcUpdate(crc, chunk);
+      count += chunk.byteLength;
+      yield chunk;
+    }
+  } else {
+    const inflater = createInflateRaw();
+    const source = Readable.from(parts(data, INFLATE_INPUT), { objectMode: false });
+    source.pipe(inflater);
+    try {
+      for await (const out of inflater as AsyncIterable<Buffer>) {
+        const chunk = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+        // The check before the yield stops a zip bomb at the size of its central record.
+        if (count + chunk.byteLength > size) throw streamError("size", `The entry inflates to more than its size of ${size} bytes.`, record);
+        crc = crcUpdate(crc, chunk);
+        count += chunk.byteLength;
+        yield chunk;
+      }
+    } catch (error) {
+      if (error instanceof ArchiveStreamError) throw error;
+      throw streamError("inflate", "The deflated data of the entry is not valid.", record);
+    } finally {
+      source.unpipe(inflater);
+      source.destroy();
+      inflater.destroy();
+    }
+  }
+  if (count !== size) throw streamError("size", `The entry has ${count} bytes, not its size of ${size} bytes.`, record);
+  if (((crc ^ 0xffffffff) >>> 0) !== record.crc) throw streamError("crc", "The CRC-32 of the entry is not the CRC-32 of the central directory.", record);
 }
 
 /** One file for the writer. */
