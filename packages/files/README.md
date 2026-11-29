@@ -40,6 +40,31 @@ else console.error(result.error.kind, result.error.message);
 - The reader does not give folder entries. Join a name to a folder only after a check with `isInside`.
 - The time comes from the extended timestamp field. Without it, the reader reads the DOS time as UTC, because a DOS time has no time zone.
 
+`streamZipEntry` gives the bytes of one entry as chunks. Use it for an entry that is too large for memory. `listZipEntries` gives the records of the entries without their bytes.
+
+```ts
+import { ArchiveStreamError, listZipEntries, streamZipEntry } from "@mark1russell7/files/archive";
+
+const list = listZipEntries(bytes);
+if (list.ok) for (const entry of list.entries) console.log(entry.name, entry.size, entry.compressedSize);
+
+const stream = streamZipEntry(bytes, "stop_times.txt");
+if (!stream.ok) console.error(stream.error.kind, stream.error.message);
+else {
+  try {
+    for await (const chunk of stream.chunks) handle(chunk);
+  } catch (error) {
+    if (error instanceof ArchiveStreamError) console.error(error.error.kind);
+  }
+}
+```
+
+- The function checks the archive and the record of the entry before the stream starts. It gives a typed error, or the kind `missing` for a name that the archive does not have.
+- The stream inflates one part at a time. It checks the size and the CRC-32 incrementally. A failed check throws an `ArchiveStreamError` from the loop.
+- The loop gets the bytes before the checks end. Use the data only after the loop ends without an error.
+- A `break` stops the inflater and releases it. Each loop over `chunks` starts a new stream.
+- The limit of the entry stops a zip bomb. The default limits are 2 GiB and 65,535 entries.
+
 `writeZipEntries` writes a ZIP archive of entries. Each entry has a name, its bytes, an optional time of change and the method 8 (deflate) or 0 (stored).
 
 ```ts

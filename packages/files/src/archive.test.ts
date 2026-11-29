@@ -3,7 +3,20 @@ import { deflateRawSync } from "node:zlib";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { ARCHIVE_ERROR_KINDS, crc32, readZipEntries, writeZipEntries, type ArchiveResult, type ZipWriteEntry } from "./archive.ts";
+import {
+  ARCHIVE_ERROR_KINDS,
+  ArchiveStreamError,
+  DEFAULT_ARCHIVE_LIMITS,
+  DEFAULT_ZIP_STREAM_LIMITS,
+  crc32,
+  listZipEntries,
+  readZipEntries,
+  streamZipEntry,
+  writeZipEntries,
+  type ArchiveResult,
+  type ZipStreamLimits,
+  type ZipWriteEntry,
+} from "./archive.ts";
 
 /** One file for the test writer. */
 interface TestFile {
@@ -280,5 +293,201 @@ describe("writeZipEntries", () => {
     expect(() => writeZipEntries(Array.from({ length: 0x10000 }, () => one))).toThrow(RangeError);
     expect(() => writeZipEntries([{ ...one, modified: new Date(-1000) }])).toThrow(RangeError);
     expect(() => writeZipEntries([{ ...one, method: 12 as 0 }])).toThrow(RangeError);
+  });
+});
+
+/** The result of a loop over the chunks of a stream: the bytes and the count of chunks, or the error of the stream. */
+type Collected = { readonly bytes: Uint8Array; readonly chunks: number; readonly largest: number } | { readonly error: string; readonly seen: number };
+
+async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Collected> {
+  const parts: Uint8Array[] = [];
+  let seen = 0;
+  try {
+    for await (const chunk of chunks) {
+      parts.push(chunk);
+      seen += chunk.byteLength;
+    }
+  } catch (error) {
+    if (error instanceof ArchiveStreamError) return { error: error.error.kind, seen };
+    throw error;
+  }
+  return { bytes: concat(parts), chunks: parts.length, largest: Math.max(0, ...parts.map((part) => part.byteLength)) };
+}
+
+/** This function streams the entry `name` and gives the collected result, or the kind of the error of the start. */
+async function streamed(archive: Uint8Array, name: string, limits?: ZipStreamLimits): Promise<Collected | string> {
+  const result = streamZipEntry(archive, name, limits);
+  return result.ok ? collect(result.chunks) : result.error.kind;
+}
+
+function bytesOf(value: Collected | string): Uint8Array | string {
+  if (typeof value === "string") return value;
+  return "bytes" in value ? value.bytes : value.error;
+}
+
+function streamErrorOf(value: Collected | string): string | undefined {
+  return typeof value === "object" && "error" in value ? value.error : undefined;
+}
+
+describe("listZipEntries", () => {
+  it("gives the records of the files, without their bytes, in the order of readZipEntries", () => {
+    const at = new Date(Date.UTC(2026, 10, 23, 20, 15, 30));
+    const archive = writeZipEntries([
+      { name: "dir/", bytes: new Uint8Array(0), method: 0 },
+      { name: "dir/a.txt", bytes: text("hello"), method: 0, modified: at },
+      { name: "b.txt", bytes: text("one line\n".repeat(100)) },
+    ]);
+    const result = listZipEntries(archive);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.entries.map((entry) => [entry.name, entry.method, entry.size, entry.crc])).toEqual([
+      ["dir/a.txt", 0, 5, crc32(text("hello"))],
+      ["b.txt", 8, 900, crc32(text("one line\n".repeat(100)))],
+    ]);
+    expect(result.entries[0]!.compressedSize).toBe(5);
+    expect(result.entries[1]!.compressedSize).toBeLessThan(900);
+    expect(result.entries[0]!.modified?.getTime()).toBe(at.getTime());
+    expect(result.entries[0]!.offset).toBeGreaterThan(0);
+    const read = readZipEntries(archive);
+    expect(read.ok && read.entries.map((entry) => entry.name)).toEqual(result.entries.map((entry) => entry.name));
+  });
+
+  it("refuses the same archives as readZipEntries, and applies the limit of entries", () => {
+    const one = (file: Partial<TestFile>): string => {
+      const result = listZipEntries(writeZip([{ name: "a", bytes: text("hello"), ...file }]));
+      return result.ok ? "ok" : result.error.kind;
+    };
+    expect(one({ flags: 0x0801 })).toBe("encrypted");
+    expect(one({ method: 12 })).toBe("method");
+    expect(one({ crc: 1 })).toBe("ok");
+    const notZip = listZipEntries(text("not an archive at all, and longer than 22 bytes"));
+    expect(notZip.ok ? "ok" : notZip.error.kind).toBe("not-zip");
+    const two = writeZip([{ name: "a", bytes: text("1") }, { name: "b", bytes: text("2") }]);
+    const limited = listZipEntries(two, { entries: 1 });
+    expect(limited.ok ? "ok" : limited.error.kind).toBe("limit");
+  });
+});
+
+describe("streamZipEntry", () => {
+  const entries = fc.uniqueArray(
+    fc.record({
+      name: fc.stringMatching(/^[a-z0-9_.-]{1,12}$/),
+      bytes: fc.oneof(fc.uint8Array({ maxLength: 3000 }), fc.string({ maxLength: 800 }).map(text)),
+      method: fc.constantFrom<0 | 8>(0, 8),
+    }),
+    { selector: (entry) => entry.name, minLength: 1, maxLength: 6 },
+  );
+
+  it("gives the bytes of each entry of writeZipEntries, the same bytes as readZipEntries", async () => {
+    await fc.assert(
+      fc.asyncProperty(entries, async (input) => {
+        const archive = writeZipEntries(input);
+        const read = readZipEntries(archive);
+        expect(read.ok).toBe(true);
+        if (!read.ok) return;
+        for (const [index, entry] of input.entries()) {
+          const bytes = bytesOf(await streamed(archive, entry.name));
+          expect(bytes).toEqual(entry.bytes);
+          expect(bytes).toEqual(read.entries[index]!.bytes);
+        }
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it("gives the record of the entry with the stream", () => {
+    const archive = writeZipEntries([{ name: "a.txt", bytes: text("abc"), method: 0 }]);
+    const result = streamZipEntry(archive, "a.txt");
+    expect(result.ok && [result.entry.name, result.entry.method, result.entry.size]).toEqual(["a.txt", 0, 3]);
+  });
+
+  it("streams a large entry in many chunks, for the two methods", async () => {
+    const lines = Array.from({ length: 60_000 }, (_, index) => `${index},trip_${index % 97},08:${String(index % 60).padStart(2, "0")}:00\n`).join("");
+    const bytes = text(lines);
+    for (const method of [0, 8] as const) {
+      const archive = writeZipEntries([{ name: "stop_times.txt", bytes, method }]);
+      const result = await streamed(archive, "stop_times.txt");
+      if (typeof result !== "object" || !("bytes" in result)) throw new Error(`The stream failed: ${JSON.stringify(result)}`);
+      expect(result.chunks).toBeGreaterThan(10);
+      expect(result.largest).toBeLessThanOrEqual(64 * 1024);
+      expect(result.bytes).toEqual(bytes);
+    }
+  });
+
+  it("stops at a break, and a new loop over the chunks starts a new stream", async () => {
+    const bytes = text("x".repeat(500_000));
+    const archive = writeZipEntries([{ name: "big", bytes }]);
+    const result = streamZipEntry(archive, "big");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    let first = 0;
+    for await (const chunk of result.chunks) {
+      first = chunk.byteLength;
+      break;
+    }
+    expect(first).toBeGreaterThan(0);
+    expect(bytesOf(await collect(result.chunks))).toEqual(bytes);
+    const iterator = result.chunks[Symbol.asyncIterator]();
+    await iterator.next();
+    expect(await iterator.return?.()).toEqual({ done: true, value: undefined });
+    expect(await iterator.next()).toEqual({ done: true, value: undefined });
+  });
+
+  it("gives the kind missing for a name that is not a file of the archive", async () => {
+    const archive = writeZipEntries([{ name: "dir/", bytes: new Uint8Array(0), method: 0 }, { name: "dir/a", bytes: text("x") }]);
+    expect(await streamed(archive, "b")).toBe("missing");
+    expect(await streamed(archive, "dir/")).toBe("missing");
+    const result = streamZipEntry(archive, "b");
+    expect(!result.ok && result.error.entry).toBe("b");
+  });
+
+  it("throws an ArchiveStreamError at the end of an entry with a wrong CRC-32", async () => {
+    for (const method of [0, 8]) {
+      const result = await streamed(writeZip([{ name: "a", bytes: text("hello"), method, crc: 1 }]), "a");
+      expect(typeof result === "object" && "error" in result && [result.error, result.seen]).toEqual(["crc", 5]);
+    }
+  });
+
+  it("gives the kind size for an entry of a wrong size, and stops a zip bomb at its size", async () => {
+    const short = await streamed(writeZip([{ name: "a", bytes: text("hello"), declaredSize: 9, crc: crc32(text("hello")) }]), "a");
+    expect(streamErrorOf(short)).toBe("size");
+    expect(await streamed(writeZip([{ name: "a", bytes: text("hello"), method: 0, declaredSize: 9 }]), "a")).toBe("size");
+    const big = new Uint8Array(10_000_000);
+    const bomb = await streamed(writeZip([{ name: "bomb", bytes: big, declaredSize: 1000, crc: crc32(big.subarray(0, 1000)) }]), "bomb");
+    expect(streamErrorOf(bomb)).toBe("size");
+    expect(typeof bomb === "object" && "seen" in bomb && bomb.seen).toBeLessThanOrEqual(1000);
+  });
+
+  it("gives the kind inflate for deflated data that is not valid", async () => {
+    const archive = writeZip([{ name: "a", bytes: text("hello hello hello") }]);
+    // The first byte of the data gets the block type 3, which deflate does not have.
+    archive[30 + 1] = 0x07;
+    expect(streamErrorOf(await streamed(archive, "a"))).toBe("inflate");
+  });
+
+  it("applies its limits, and the default limit of the entry is larger than the limit of readZipEntries", async () => {
+    const two = writeZip([{ name: "a", bytes: new Uint8Array(600) }, { name: "b", bytes: new Uint8Array(600) }]);
+    expect(await streamed(two, "a", { entryBytes: 500 })).toBe("limit");
+    expect(await streamed(two, "a", { entries: 1 })).toBe("limit");
+    expect(bytesOf(await streamed(two, "b", { entryBytes: 600, entries: 2 }))).toEqual(new Uint8Array(600));
+    expect(DEFAULT_ZIP_STREAM_LIMITS.entryBytes).toBeGreaterThan(DEFAULT_ARCHIVE_LIMITS.entryBytes);
+  });
+
+  it("never throws at the start, and gives a known kind of error, for each prefix and each changed byte", async () => {
+    const kinds: readonly string[] = [...ARCHIVE_ERROR_KINDS, "missing"];
+    await fc.assert(
+      fc.asyncProperty(entries, fc.nat(), fc.nat(), fc.integer({ min: 1, max: 255 }), async (input, cut, at, xor) => {
+        const archive = writeZipEntries(input);
+        const name = input[0]!.name;
+        const changed = archive.slice();
+        changed[at % changed.length]! ^= xor;
+        for (const bytes of [archive.subarray(0, cut % archive.length), changed]) {
+          const result = await streamed(bytes, name);
+          if (typeof result === "string") expect(kinds).toContain(result);
+          else if ("error" in result) expect(ARCHIVE_ERROR_KINDS).toContain(result.error);
+        }
+      }),
+      { numRuns: 100 },
+    );
   });
 });
