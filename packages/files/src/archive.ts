@@ -15,6 +15,7 @@
  */
 
 import { Readable } from "node:stream";
+import { setImmediate as turn } from "node:timers/promises";
 import { createInflateRaw, deflateRawSync, inflateRawSync } from "node:zlib";
 
 /** One file of an archive. */
@@ -469,6 +470,8 @@ async function* entryChunks(data: Uint8Array, record: CentralRecord): AsyncGener
       crc = crcUpdate(crc, chunk);
       count += chunk.byteLength;
       yield chunk;
+      // The event loop gets one turn after each chunk. Thus a large stored entry does not block the timers and the I/O.
+      await turn();
     }
   } else {
     const inflater = createInflateRaw();
