@@ -414,6 +414,30 @@ describe("streamZipEntry", () => {
     }
   });
 
+  it("gives the event loop a turn after each chunk of a stored entry", async () => {
+    const bytes = text("y".repeat(4 * 64 * 1024));
+    const archive = writeZipEntries([{ name: "stored", bytes, method: 0 }]);
+    const result = streamZipEntry(archive, "stored");
+    if (!result.ok) throw new Error(result.error.message);
+    // A chain of immediates counts the turns of the event loop. A chain of microtasks gives it no turn.
+    let ticks = 0;
+    let timer = setImmediate(function tick() {
+      ticks += 1;
+      timer = setImmediate(tick);
+    });
+    const seen: number[] = [];
+    try {
+      for await (const chunk of result.chunks) {
+        seen.push(ticks);
+        expect(chunk.byteLength).toBe(64 * 1024);
+      }
+    } finally {
+      clearImmediate(timer);
+    }
+    expect(seen).toHaveLength(4);
+    expect(seen.at(-1)).toBeGreaterThan(seen[0]!);
+  });
+
   it("stops at a break, and a new loop over the chunks starts a new stream", async () => {
     const bytes = text("x".repeat(500_000));
     const archive = writeZipEntries([{ name: "big", bytes }]);
