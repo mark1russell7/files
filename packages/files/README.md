@@ -1,6 +1,6 @@
 # @mark1russell7/files
 
-Plain functions for paths, glob patterns, file walks and ZIP archives on Node.js. The package uses only `node:` modules and has no dependencies.
+Plain functions for paths, glob patterns, file walks, ZIP archives and file modes on Node.js. The package uses only `node:` modules and has no dependencies.
 
 ```sh
 npm install @mark1russell7/files
@@ -105,6 +105,30 @@ matchesGlob(".env", "*", { dot: false });                // false
 globBase("packages/*/src/**/*.ts");                      // "packages"
 isGlob("README.md");                                     // false
 ```
+
+## File modes
+
+`lsMode` and `statMode` give an octal file mode in the forms of `ls -l` and `stat -c %a`. The functions do not access the file system.
+
+A mode is 3 or 4 octal digits, for example `644` or `4755`. The first of 4 digits holds the special bits.
+
+```ts
+import { isFileMode, lsMode, statMode } from "@mark1russell7/files/mode";
+
+lsMode("640");    // "-rw-r-----"
+lsMode("4755");   // "-rwsr-xr-x": set-user-ID with the x bit
+lsMode("2640");   // "-rw-r-S---": set-group-ID without the x bit
+lsMode("1777");   // "-rwxrwxrwt": the sticky bit
+statMode("0644"); // "644"
+isFileMode("648"); // false
+```
+
+- The set-user-ID and set-group-ID bits give `s` in the place of `x`. The sticky bit gives `t`.
+- An upper case `S` or `T` tells that the `x` bit is not set.
+- `lsMode` gives the form of a regular file, with `-` at the start.
+- `lsMode` and `statMode` throw a `RangeError` for a text that is not a mode. Use `isFileMode` to examine the text first.
+
+The entry `@mark1russell7/files/mode` imports no module. A browser can load it. The root entry also exports these functions.
 
 ## File walks
 
