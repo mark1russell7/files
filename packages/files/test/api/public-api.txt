@@ -6,6 +6,7 @@
 
 ## . (build/index.d.ts): names
 
+FILE_MODE_FORM: build/mode.d.ts#FILE_MODE_FORM
 type FindOptions: build/walk.d.ts#FindOptions
 type FoundEntry: build/walk.d.ts#FoundEntry
 type GlobOptions: build/glob.d.ts#GlobOptions
@@ -20,11 +21,14 @@ findFilesAsync: build/walk.d.ts#findFilesAsync
 findUp: build/paths.d.ts#findUp
 globBase: build/glob.d.ts#globBase
 globToRegExp: build/glob.d.ts#globToRegExp
+isFileMode: build/mode.d.ts#isFileMode
 isGlob: build/glob.d.ts#isGlob
 isInside: build/paths.d.ts#isInside
+lsMode: build/mode.d.ts#lsMode
 matchesGlob: build/glob.d.ts#matchesGlob
 resolvePath: build/paths.d.ts#resolvePath
 samePath: build/paths.d.ts#samePath
+statMode: build/mode.d.ts#statMode
 toPosix: build/paths.d.ts#toPosix
 walk: build/walk.d.ts#walk
 
@@ -58,6 +62,13 @@ globBase: build/glob.d.ts#globBase
 globToRegExp: build/glob.d.ts#globToRegExp
 isGlob: build/glob.d.ts#isGlob
 matchesGlob: build/glob.d.ts#matchesGlob
+
+## ./mode (build/mode.d.ts): names
+
+FILE_MODE_FORM: build/mode.d.ts#FILE_MODE_FORM
+isFileMode: build/mode.d.ts#isFileMode
+lsMode: build/mode.d.ts#lsMode
+statMode: build/mode.d.ts#statMode
 
 ## Declarations
 
@@ -198,6 +209,18 @@ export declare function isGlob(pattern: string): boolean;
 
 ### build/glob.d.ts#matchesGlob
 export declare function matchesGlob(path: string, glob: string, options?: GlobOptions): boolean;
+
+### build/mode.d.ts#FILE_MODE_FORM
+export declare const FILE_MODE_FORM: RegExp;
+
+### build/mode.d.ts#isFileMode
+export declare function isFileMode(mode: string): boolean;
+
+### build/mode.d.ts#lsMode
+export declare function lsMode(mode: string): string;
+
+### build/mode.d.ts#statMode
+export declare function statMode(mode: string): string;
 
 ### build/paths.d.ts#expandHome
 export declare function expandHome(path: string, home?: string): string;

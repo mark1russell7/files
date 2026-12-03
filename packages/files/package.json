@@ -1,8 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/package",
   "name": "@mark1russell7/files",
-  "version": "0.0.10",
-  "description": "Paths, globs and folder walks on the node: modules only: the home folder, a path inside a folder, find-up, glob patterns to regular expressions, file walks with excludes, and the entries of a ZIP archive.",
+  "version": "0.0.11",
+  "description": "Paths, globs and folder walks on the node: modules only: the home folder, a path inside a folder, find-up, glob patterns to regular expressions, file walks with excludes, the entries of a ZIP archive, and file modes in the forms of ls -l and stat.",
   "keywords": [
     "path",
     "paths",
@@ -17,7 +17,10 @@
     "no-dependencies",
     "zip",
     "archive",
-    "unzip"
+    "unzip",
+    "chmod",
+    "mode",
+    "permissions"
   ],
   "homepage": "https://github.com/mark1russell7/files/tree/main/packages/files#readme",
   "bugs": {
@@ -37,6 +40,7 @@
     ".": "./src/index.ts",
     "./archive": "./src/archive.ts",
     "./glob": "./src/glob.ts",
+    "./mode": "./src/mode.ts",
     "./package.json": "./package.json"
   },
   "files": [
@@ -61,6 +65,11 @@
         "types": "./build/glob.d.ts",
         "import": "./build/glob.js",
         "default": "./build/glob.js"
+      },
+      "./mode": {
+        "types": "./build/mode.d.ts",
+        "import": "./build/mode.js",
+        "default": "./build/mode.js"
       },
       "./package.json": "./package.json"
     }
