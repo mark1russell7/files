@@ -1,8 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/package",
   "name": "@mark1russell7/files",
-  "version": "0.0.11",
-  "description": "Paths, globs and folder walks on the node: modules only: the home folder, a path inside a folder, find-up, glob patterns to regular expressions, file walks with excludes, the entries of a ZIP archive, and file modes in the forms of ls -l and stat.",
+  "version": "0.0.12",
+  "description": "Paths, globs and folder walks on the node: modules only: the home folder, a path inside a folder, find-up, glob patterns to regular expressions, file walks with excludes, the entries of a ZIP archive, file modes in the forms of ls -l and stat, and the slashes, joins and base tests of URL paths.",
   "keywords": [
     "path",
     "paths",
@@ -20,7 +20,10 @@
     "unzip",
     "chmod",
     "mode",
-    "permissions"
+    "permissions",
+    "url",
+    "url-path",
+    "base-path"
   ],
   "homepage": "https://github.com/mark1russell7/files/tree/main/packages/files#readme",
   "bugs": {
@@ -41,6 +44,7 @@
     "./archive": "./src/archive.ts",
     "./glob": "./src/glob.ts",
     "./mode": "./src/mode.ts",
+    "./url-path": "./src/url-path.ts",
     "./package.json": "./package.json"
   },
   "files": [
@@ -70,6 +74,11 @@
         "types": "./build/mode.d.ts",
         "import": "./build/mode.js",
         "default": "./build/mode.js"
+      },
+      "./url-path": {
+        "types": "./build/url-path.d.ts",
+        "import": "./build/url-path.js",
+        "default": "./build/url-path.js"
       },
       "./package.json": "./package.json"
     }

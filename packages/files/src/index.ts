@@ -1,4 +1,5 @@
 export { expandHome, findUp, isInside, resolvePath, samePath, toPosix } from "./paths.ts";
 export { FILE_MODE_FORM, isFileMode, lsMode, statMode } from "./mode.ts";
 export { globBase, globToRegExp, isGlob, matchesGlob, type GlobOptions } from "./glob.ts";
+export { isUnderBase, joinUrlPath, withEndSlash, withoutEndSlash } from "./url-path.ts";
 export { findEntries, findEntriesAsync, findFiles, findFilesAsync, SKIPPED_FOLDERS, walk, type FindOptions, type FoundEntry, type WalkEntry, type WalkOptions } from "./walk.ts";
