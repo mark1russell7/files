@@ -1,6 +1,6 @@
 # @mark1russell7/files
 
-Plain functions for paths, glob patterns, file walks, ZIP archives and file modes on Node.js. The package uses only `node:` modules and has no dependencies.
+Plain functions for paths, glob patterns, file walks, ZIP archives, file modes and URL paths on Node.js. The package uses only `node:` modules and has no dependencies.
 
 ```sh
 npm install @mark1russell7/files
@@ -129,6 +129,38 @@ isFileMode("648"); // false
 - `lsMode` and `statMode` throw a `RangeError` for a text that is not a mode. Use `isFileMode` to examine the text first.
 
 The entry `@mark1russell7/files/mode` imports no module. A browser can load it. The root entry also exports these functions.
+
+## URL paths
+
+The entry `@mark1russell7/files/url-path` operates on the path of a URL, with `/` as the only separator. It imports no module, so a browser can load it.
+
+```ts
+import { isUnderBase, joinUrlPath, withEndSlash, withoutEndSlash } from "@mark1russell7/files/url-path";
+
+withoutEndSlash("/docs//");                    // "/docs"
+withoutEndSlash("//");                         // "/"
+withEndSlash("/docs");                         // "/docs/"
+withEndSlash("");                              // "/"
+joinUrlPath("/docs/", "/guide", "start/");     // "/docs/guide/start/"
+joinUrlPath("/docs", "", "guide");             // "/docs/guide"
+isUnderBase("/docs/x", "/docs/");              // true
+isUnderBase("/docs2", "/docs");                // false
+isUnderBase("/any/path", "/");                 // true
+```
+
+- `withoutEndSlash` removes the slashes at the end. A path of slashes only becomes `/`, and the empty text stays empty.
+- `withEndSlash` gives exactly one slash at the end. The empty text becomes `/`.
+- `joinUrlPath` puts exactly one slash between two parts. It keeps one slash at the start of the first part and at the end of the last part.
+- `joinUrlPath` ignores each empty part, and it keeps the slashes inside a part.
+- `joinUrlPath` makes one slash of a run at the start. Thus the result is not a reference to a different host, as `//host/path` is.
+- `isUnderBase` is true for the base and for each path under it at a slash. It ignores the slashes at the end of the base.
+- The empty base and a base of slashes only are the root. Each path is under the root.
+
+The functions read the characters in a loop, with no regular expression. A long run of slashes costs time that grows linearly with its length.
+
+The functions do not read a query, a fragment, a percent escape or the segments `.` and `..`. `isUnderBase` compares the characters exactly, so `/Docs` is not under `/docs`. It examines a path, not a URL: `//host/docs` is not under `/docs`, but each text is under the root `/`.
+
+A test reads the module graph of each entry for a browser: `./url-path`, `./glob` and `./mode`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports these functions.
 
 ## File walks
 

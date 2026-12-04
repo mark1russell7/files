@@ -24,6 +24,8 @@ globToRegExp: build/glob.d.ts#globToRegExp
 isFileMode: build/mode.d.ts#isFileMode
 isGlob: build/glob.d.ts#isGlob
 isInside: build/paths.d.ts#isInside
+isUnderBase: build/url-path.d.ts#isUnderBase
+joinUrlPath: build/url-path.d.ts#joinUrlPath
 lsMode: build/mode.d.ts#lsMode
 matchesGlob: build/glob.d.ts#matchesGlob
 resolvePath: build/paths.d.ts#resolvePath
@@ -31,6 +33,8 @@ samePath: build/paths.d.ts#samePath
 statMode: build/mode.d.ts#statMode
 toPosix: build/paths.d.ts#toPosix
 walk: build/walk.d.ts#walk
+withEndSlash: build/url-path.d.ts#withEndSlash
+withoutEndSlash: build/url-path.d.ts#withoutEndSlash
 
 ## ./archive (build/archive.d.ts): names
 
@@ -69,6 +73,13 @@ FILE_MODE_FORM: build/mode.d.ts#FILE_MODE_FORM
 isFileMode: build/mode.d.ts#isFileMode
 lsMode: build/mode.d.ts#lsMode
 statMode: build/mode.d.ts#statMode
+
+## ./url-path (build/url-path.d.ts): names
+
+isUnderBase: build/url-path.d.ts#isUnderBase
+joinUrlPath: build/url-path.d.ts#joinUrlPath
+withEndSlash: build/url-path.d.ts#withEndSlash
+withoutEndSlash: build/url-path.d.ts#withoutEndSlash
 
 ## Declarations
 
@@ -239,6 +250,18 @@ export declare function samePath(left: string, right: string, platform?: NodeJS.
 
 ### build/paths.d.ts#toPosix
 export declare function toPosix(path: string, separator?: string): string;
+
+### build/url-path.d.ts#isUnderBase
+export declare function isUnderBase(path: string, base: string): boolean;
+
+### build/url-path.d.ts#joinUrlPath
+export declare function joinUrlPath(...parts: readonly string[]): string;
+
+### build/url-path.d.ts#withEndSlash
+export declare function withEndSlash(path: string): string;
+
+### build/url-path.d.ts#withoutEndSlash
+export declare function withoutEndSlash(path: string): string;
 
 ### build/walk.d.ts#FindOptions
 export interface FindOptions {
