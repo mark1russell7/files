@@ -10,9 +10,11 @@ FILE_MODE_FORM: build/mode.d.ts#FILE_MODE_FORM
 type FindOptions: build/walk.d.ts#FindOptions
 type FoundEntry: build/walk.d.ts#FoundEntry
 type GlobOptions: build/glob.d.ts#GlobOptions
+type IgnoreRule: build/ignore.d.ts#IgnoreRule
 SKIPPED_FOLDERS: build/walk.d.ts#SKIPPED_FOLDERS
 type WalkEntry: build/walk.d.ts#WalkEntry
 type WalkOptions: build/walk.d.ts#WalkOptions
+compileIgnore: build/ignore.d.ts#compileIgnore
 expandHome: build/paths.d.ts#expandHome
 findEntries: build/walk.d.ts#findEntries
 findEntriesAsync: build/walk.d.ts#findEntriesAsync
@@ -23,6 +25,8 @@ globBase: build/glob.d.ts#globBase
 globToRegExp: build/glob.d.ts#globToRegExp
 isFileMode: build/mode.d.ts#isFileMode
 isGlob: build/glob.d.ts#isGlob
+isIgnored: build/ignore.d.ts#isIgnored
+isIgnoredPath: build/ignore.d.ts#isIgnoredPath
 isInside: build/paths.d.ts#isInside
 isUnderBase: build/url-path.d.ts#isUnderBase
 joinUrlPath: build/url-path.d.ts#joinUrlPath
@@ -66,6 +70,13 @@ globBase: build/glob.d.ts#globBase
 globToRegExp: build/glob.d.ts#globToRegExp
 isGlob: build/glob.d.ts#isGlob
 matchesGlob: build/glob.d.ts#matchesGlob
+
+## ./ignore (build/ignore.d.ts): names
+
+IgnoreRule: build/ignore.d.ts#IgnoreRule
+compileIgnore: build/ignore.d.ts#compileIgnore
+isIgnored: build/ignore.d.ts#isIgnored
+isIgnoredPath: build/ignore.d.ts#isIgnoredPath
 
 ## ./mode (build/mode.d.ts): names
 
@@ -220,6 +231,24 @@ export declare function isGlob(pattern: string): boolean;
 
 ### build/glob.d.ts#matchesGlob
 export declare function matchesGlob(path: string, glob: string, options?: GlobOptions): boolean;
+
+### build/ignore.d.ts#IgnoreRule
+export interface IgnoreRule {
+  readonly regex: RegExp;
+  readonly negate: boolean;
+  readonly dirOnly: boolean;
+  readonly anchored: boolean;
+  readonly base: string;
+}
+
+### build/ignore.d.ts#compileIgnore
+export declare function compileIgnore(text: string, base: string): IgnoreRule[] | null;
+
+### build/ignore.d.ts#isIgnored
+export declare function isIgnored(path: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean;
+
+### build/ignore.d.ts#isIgnoredPath
+export declare function isIgnoredPath(path: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean;
 
 ### build/mode.d.ts#FILE_MODE_FORM
 export declare const FILE_MODE_FORM: RegExp;

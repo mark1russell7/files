@@ -106,6 +106,23 @@ globBase("packages/*/src/**/*.ts");                      // "packages"
 isGlob("README.md");                                     // false
 ```
 
+## Rules of .gitignore files
+
+`compileIgnore` compiles the rules of one `.gitignore` text, with the syntax of git. Its second argument is the folder of the file, relative to the top of the tree. It gives `null` when a rule is not certain, for example a POSIX class `[[:alpha:]]`.
+
+- `isIgnored` tells if the rules ignore the path itself. The last rule that matches decides. A walk that stops at an ignored folder needs only this function.
+- `isIgnoredPath` also examines the folders above the path, as `git check-ignore --no-index` does. A path in an ignored folder is ignored, also after a rule with `!`.
+
+Put the rules of a folder after the rules of the folders above it. A test compares the result with `git check-ignore`. The entry `@mark1russell7/files/ignore` imports no module, so a browser can load it.
+
+```ts
+import { compileIgnore, isIgnoredPath } from "@mark1russell7/files/ignore";
+
+const rules = [...(compileIgnore("dist/\n*.log\n", "") ?? []), ...(compileIgnore("!keep.log\n", "sub") ?? [])];
+isIgnoredPath("sub/keep.log", false, rules);             // false
+isIgnoredPath("dist/keep.log", false, rules);            // true
+```
+
 ## File modes
 
 `lsMode` and `statMode` give an octal file mode in the forms of `ls -l` and `stat -c %a`. The functions do not access the file system.
@@ -160,7 +177,7 @@ The functions read the characters in a loop, with no regular expression. A long 
 
 The functions do not read a query, a fragment, a percent escape or the segments `.` and `..`. `isUnderBase` compares the characters exactly, so `/Docs` is not under `/docs`. It examines a path, not a URL: `//host/docs` is not under `/docs`, but each text is under the root `/`.
 
-A test reads the module graph of each entry for a browser: `./url-path`, `./glob` and `./mode`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports these functions.
+A test reads the module graph of each entry for a browser: `./url-path`, `./glob`, `./ignore` and `./mode`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports these functions.
 
 ## File walks
 

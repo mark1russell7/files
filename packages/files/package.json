@@ -43,6 +43,7 @@
     ".": "./src/index.ts",
     "./archive": "./src/archive.ts",
     "./glob": "./src/glob.ts",
+    "./ignore": "./src/ignore.ts",
     "./mode": "./src/mode.ts",
     "./url-path": "./src/url-path.ts",
     "./package.json": "./package.json"
@@ -69,6 +70,11 @@
         "types": "./build/glob.d.ts",
         "import": "./build/glob.js",
         "default": "./build/glob.js"
+      },
+      "./ignore": {
+        "types": "./build/ignore.d.ts",
+        "import": "./build/ignore.js",
+        "default": "./build/ignore.js"
       },
       "./mode": {
         "types": "./build/mode.d.ts",
