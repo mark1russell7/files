@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 // The entries that a browser can load. The README of the package makes this promise for each of them.
-const BROWSER_ENTRIES = ["./url-path", "./glob", "./mode"] as const;
+const BROWSER_ENTRIES = ["./url-path", "./glob", "./mode", "./ignore"] as const;
 
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { exports: Record<string, string> };
 
