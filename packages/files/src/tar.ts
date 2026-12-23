@@ -125,7 +125,7 @@ function base256(field: Uint8Array): number | undefined {
 }
 
 /** This function reads a mode or a time: octal digits, or base 256 when the first bit is set. */
-function numberOf(field: Uint8Array): number | undefined {
+function octalField(field: Uint8Array): number | undefined {
   if (field[0]! >= 0x80) return base256(field);
   const value = Number.parseInt(text(field).trim(), 8);
   return Number.isNaN(value) ? undefined : value;
@@ -364,8 +364,8 @@ async function readHeaders(blocks: Blocks, limits: { readonly entries: number; r
     const kind = KINDS.get(type);
     if (kind !== undefined) {
       if (found.length >= limits.entries) throw new Refusal("limit", `The archive has more entries than the limit of ${limits.entries}.`);
-      const mode = numberOf(block.subarray(100, 108));
-      const modified = pax.modified ?? global.modified ?? dateOf(numberOf(block.subarray(136, 148)));
+      const mode = octalField(block.subarray(100, 108));
+      const modified = pax.modified ?? global.modified ?? dateOf(octalField(block.subarray(136, 148)));
       const sparse = kind === "file" && (pax.sparse === true || global.sparse === true);
       found.push({ name, kind: sparse ? "other" : kind, size, mode: mode === undefined ? null : mode & 0o7777, modified: modified ?? null, linkTarget });
     }
