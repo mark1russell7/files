@@ -1,6 +1,6 @@
 # @mark1russell7/files
 
-Plain functions for paths, glob patterns, file walks, ZIP archives, file modes and URL paths on Node.js. The package uses only `node:` modules and has no dependencies.
+Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file modes and URL paths on Node.js. The package uses only `node:` modules and has no dependencies.
 
 ```sh
 npm install @mark1russell7/files
@@ -77,6 +77,26 @@ const again = readZipEntries(bytes);
 - The writer gives the same bytes for the same entries with the same version of zlib.
 - The writer writes the time in an extended timestamp field, thus the reader gives it to the second.
 - The writer throws a `RangeError` for an archive that needs ZIP64: more than 65,535 entries or more than 4 GiB.
+
+## The list of a tar archive
+
+`listTarEntries` gives the header of each entry of a tar or tar.gz archive. A read stream is a source, and `[bytes]` is a source with one chunk.
+
+```ts
+import { createReadStream } from "node:fs";
+import { listTarEntries } from "@mark1russell7/files/archive";
+
+const result = await listTarEntries(createReadStream("release.tgz"), { entries: 10_000, totalBytes: 50_000_000 });
+if (result.ok) for (const entry of result.entries) console.log(entry.kind, entry.name, entry.size, entry.linkTarget);
+else console.error(result.error.kind, result.error.message);
+```
+
+- The function reads ustar headers, PAX headers and the long names of GNU tar. The gzip magic selects the inflater.
+- It skips the bodies, so memory does not hold the archive. A limit stops the list before the body of the entry.
+- It does not throw on bad input. It gives an error with a kind, for example `truncated`, `bad-record` or `limit`. Only an error of the source rejects the promise.
+- It refuses a header that two tar programs read in two ways, for example a link with a body. A check of the list then holds for the program that extracts.
+- An archive with only zero bytes is an archive with no entries.
+- The names and the link targets are as the archive has them. Examine each one with `isInside` before you write a file.
 
 ## Glob patterns
 

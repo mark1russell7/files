@@ -12,11 +12,15 @@
  *
  * For a large entry, `listZipEntries` gives the records without their bytes. `streamZipEntry` gives the bytes of one
  * entry as chunks, with `node:zlib` and `node:stream`, and keeps only one chunk in memory.
+ *
+ * `listTarEntries` gives the headers of a tar or tar.gz archive. It reads a stream and skips the bodies.
  */
 
 import { Readable } from "node:stream";
 import { setImmediate as turn } from "node:timers/promises";
 import { createInflateRaw, deflateRawSync, inflateRawSync } from "node:zlib";
+
+export { DEFAULT_TAR_LIMITS, TAR_ERROR_KINDS, listTarEntries, type TarEntryInfo, type TarEntryKind, type TarError, type TarErrorKind, type TarLimits, type TarListResult } from "./tar.ts";
 
 /** One file of an archive. */
 export interface ArchiveEntry {
