@@ -50,7 +50,15 @@ ArchiveLimits: build/archive.d.ts#ArchiveLimits
 ArchiveResult: build/archive.d.ts#ArchiveResult
 ArchiveStreamError: build/archive.d.ts#ArchiveStreamError
 DEFAULT_ARCHIVE_LIMITS: build/archive.d.ts#DEFAULT_ARCHIVE_LIMITS
+DEFAULT_TAR_LIMITS: build/tar.d.ts#DEFAULT_TAR_LIMITS
 DEFAULT_ZIP_STREAM_LIMITS: build/archive.d.ts#DEFAULT_ZIP_STREAM_LIMITS
+TAR_ERROR_KINDS: build/tar.d.ts#TAR_ERROR_KINDS
+type TarEntryInfo: build/tar.d.ts#TarEntryInfo
+type TarEntryKind: build/tar.d.ts#TarEntryKind
+type TarError: build/tar.d.ts#TarError
+type TarErrorKind: build/tar.d.ts#TarErrorKind
+type TarLimits: build/tar.d.ts#TarLimits
+type TarListResult: build/tar.d.ts#TarListResult
 ZipEntryInfo: build/archive.d.ts#ZipEntryInfo
 ZipListResult: build/archive.d.ts#ZipListResult
 ZipMissingEntry: build/archive.d.ts#ZipMissingEntry
@@ -58,6 +66,7 @@ ZipStreamLimits: build/archive.d.ts#ZipStreamLimits
 ZipStreamResult: build/archive.d.ts#ZipStreamResult
 ZipWriteEntry: build/archive.d.ts#ZipWriteEntry
 crc32: build/archive.d.ts#crc32
+listTarEntries: build/tar.d.ts#listTarEntries
 listZipEntries: build/archive.d.ts#listZipEntries
 readZipEntries: build/archive.d.ts#readZipEntries
 streamZipEntry: build/archive.d.ts#streamZipEntry
@@ -279,6 +288,56 @@ export declare function samePath(left: string, right: string, platform?: NodeJS.
 
 ### build/paths.d.ts#toPosix
 export declare function toPosix(path: string, separator?: string): string;
+
+### build/tar.d.ts#DEFAULT_TAR_LIMITS
+export declare const DEFAULT_TAR_LIMITS: {
+  readonly entries: number;
+  readonly totalBytes: number;
+};
+
+### build/tar.d.ts#TAR_ERROR_KINDS
+export declare const TAR_ERROR_KINDS: readonly ["not-tar", "truncated", "bad-record", "limit", "gunzip"];
+
+### build/tar.d.ts#TarEntryInfo
+export interface TarEntryInfo {
+  readonly name: string;
+  readonly kind: TarEntryKind;
+  readonly size: number;
+  readonly mode: number | null;
+  readonly modified: Date | null;
+  readonly linkTarget: string | null;
+}
+
+### build/tar.d.ts#TarEntryKind
+export type TarEntryKind = "file" | "directory" | "symlink" | "hardlink" | "other";
+
+### build/tar.d.ts#TarError
+export interface TarError {
+  readonly kind: TarErrorKind;
+  readonly message: string;
+  readonly entry?: string;
+}
+
+### build/tar.d.ts#TarErrorKind
+export type TarErrorKind = (typeof TAR_ERROR_KINDS)[number];
+
+### build/tar.d.ts#TarLimits
+export interface TarLimits {
+  readonly entries?: number | undefined;
+  readonly totalBytes?: number | undefined;
+}
+
+### build/tar.d.ts#TarListResult
+export type TarListResult = {
+  readonly ok: true;
+  readonly entries: readonly TarEntryInfo[];
+} | {
+  readonly ok: false;
+  readonly error: TarError;
+};
+
+### build/tar.d.ts#listTarEntries
+export declare function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits?: TarLimits): Promise<TarListResult>;
 
 ### build/url-path.d.ts#isUnderBase
 export declare function isUnderBase(path: string, base: string): boolean;
