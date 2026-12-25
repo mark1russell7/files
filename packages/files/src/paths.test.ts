@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { expandHome, findUp, isInside, resolvePath, samePath, toPosix } from "./paths.ts";
+import { expandHome, findUp, isInside, nameKey, pathKey, pathKeys, resolvePath, samePath, toPosix } from "./paths.ts";
 
 const HOME = resolve("/home/user");
 
@@ -91,6 +91,33 @@ describe("toPosix", () => {
     expect(toPosix("..\\sub\\a.txt", "\\")).toBe("../sub/a.txt");
     expect(toPosix("../a\\b.txt", "/")).toBe("../a\\b.txt");
     expect(toPosix(["a", "b"].join(sep))).toBe("a/b");
+  });
+});
+
+describe("the keys of a path", () => {
+  it("gives one key for a path of Windows or macOS in each case and with each separator", () => {
+    expect(pathKey("C:\\Git\\A.txt", "win32")).toBe("c:/git/a.txt");
+    expect(pathKey("/Users/A", "darwin")).toBe("/users/a");
+    expect(pathKey("/srv/A", "linux")).toBe("/srv/A");
+    expect(pathKey("/srv/A")).toBe(pathKey("/srv/A", process.platform));
+  });
+
+  it("gives the name that Windows opens: lower case, with no dots and no spaces at the end", () => {
+    for (const name of ["db", "DB", "Db", "db.", "db ", "DB. ", "db\t"]) expect(nameKey(name), JSON.stringify(name)).toBe("db");
+    expect(nameKey("a.json")).toBe("a.json");
+    expect(nameKey(".db")).toBe(".db");
+    expect(nameKey("..")).toBe("");
+  });
+
+  it("gives the key of each segment, for each separator", () => {
+    expect(pathKeys("Products/Ideas/I1")).toEqual(["products", "ideas", "i1"]);
+    expect(pathKeys("\\products.\\ideas //i1/")).toEqual(["products", "ideas", "i1"]);
+    expect(pathKeys("a/../b")).toEqual(["a", "", "b"]);
+    expect(pathKeys("")).toEqual([]);
+  });
+
+  it("keeps a run of dots and spaces before a letter", () => {
+    expect(nameKey(" . .A")).toBe(" . .a");
   });
 });
 

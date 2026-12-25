@@ -3,7 +3,7 @@ import { defineConfig } from "tsdown";
 // The build for npm: ES modules in build/, with types. The workspace runs the source (main is src/index.ts).
 // The package imports only node: modules, so the platform is node. The entries ./glob, ./ignore, ./mode and ./url-path import no module, so a browser can load them.
 export default defineConfig({
-  entry: ["src/index.ts", "src/archive.ts", "src/glob.ts", "src/ignore.ts", "src/mode.ts", "src/url-path.ts"],
+  entry: ["src/index.ts", "src/archive.ts", "src/glob.ts", "src/ignore.ts", "src/mode.ts", "src/text-cache.ts", "src/url-path.ts"],
   outDir: "build",
   format: "esm",
   platform: "node",
