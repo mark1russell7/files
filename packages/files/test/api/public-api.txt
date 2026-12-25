@@ -32,6 +32,9 @@ isUnderBase: build/url-path.d.ts#isUnderBase
 joinUrlPath: build/url-path.d.ts#joinUrlPath
 lsMode: build/mode.d.ts#lsMode
 matchesGlob: build/glob.d.ts#matchesGlob
+nameKey: build/paths.d.ts#nameKey
+pathKey: build/paths.d.ts#pathKey
+pathKeys: build/paths.d.ts#pathKeys
 resolvePath: build/paths.d.ts#resolvePath
 samePath: build/paths.d.ts#samePath
 statMode: build/mode.d.ts#statMode
@@ -93,6 +96,15 @@ FILE_MODE_FORM: build/mode.d.ts#FILE_MODE_FORM
 isFileMode: build/mode.d.ts#isFileMode
 lsMode: build/mode.d.ts#lsMode
 statMode: build/mode.d.ts#statMode
+
+## ./text-cache (build/text-cache.d.ts): names
+
+CacheCounts: build/text-cache.d.ts#CacheCounts
+CachedText: build/text-cache.d.ts#CachedText
+DEFAULT_CACHE_BYTES: build/text-cache.d.ts#DEFAULT_CACHE_BYTES
+FileTextCache: build/text-cache.d.ts#FileTextCache
+cacheBytesFor: build/text-cache.d.ts#cacheBytesFor
+filesMark: build/text-cache.d.ts#filesMark
 
 ## ./url-path (build/url-path.d.ts): names
 
@@ -280,6 +292,15 @@ export declare function findUp(name: string, from: string): string | null;
 ### build/paths.d.ts#isInside
 export declare function isInside(folder: string, path: string, platform?: NodeJS.Platform): boolean;
 
+### build/paths.d.ts#nameKey
+export declare function nameKey(name: string): string;
+
+### build/paths.d.ts#pathKey
+export declare function pathKey(path: string, platform?: NodeJS.Platform): string;
+
+### build/paths.d.ts#pathKeys
+export declare function pathKeys(path: string): string[];
+
 ### build/paths.d.ts#resolvePath
 export declare function resolvePath(path: string, base: string, home?: string): string;
 
@@ -338,6 +359,43 @@ export type TarListResult = {
 
 ### build/tar.d.ts#listTarEntries
 export declare function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits?: TarLimits): Promise<TarListResult>;
+
+### build/text-cache.d.ts#CacheCounts
+export interface CacheCounts {
+  readonly hits: number;
+  readonly reads: number;
+  readonly entries: number;
+  readonly bytes: number;
+  readonly readBytes: number;
+  readonly evictions: number;
+  readonly clears: number;
+}
+
+### build/text-cache.d.ts#CachedText
+export interface CachedText {
+  readonly text: string;
+  readonly stats: Stats;
+}
+
+### build/text-cache.d.ts#DEFAULT_CACHE_BYTES
+export declare const DEFAULT_CACHE_BYTES: number;
+
+### build/text-cache.d.ts#FileTextCache
+export declare class FileTextCache {
+  constructor(maxBytes?: number);
+  get maxBytes(): number;
+  fit(dataBytes: number): void;
+  read(file: string): CachedText;
+  forget(file: string): void;
+  clear(): void;
+  counts(): CacheCounts;
+}
+
+### build/text-cache.d.ts#cacheBytesFor
+export declare function cacheBytesFor(dataBytes: number, heapBytes?: number): number;
+
+### build/text-cache.d.ts#filesMark
+export declare function filesMark(files: readonly string[]): string;
 
 ### build/url-path.d.ts#isUnderBase
 export declare function isUnderBase(path: string, base: string): boolean;

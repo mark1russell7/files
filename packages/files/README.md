@@ -1,6 +1,6 @@
 # @mark1russell7/files
 
-Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file modes and URL paths on Node.js. The package uses only `node:` modules and has no dependencies.
+Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file modes, file texts in memory and URL paths. The package uses only `node:` modules and has no dependencies.
 
 ```sh
 npm install @mark1russell7/files
@@ -20,6 +20,19 @@ samePath("C:\\Git\\", "c:\\git", "win32"); // true: on Windows, the case and an 
 toPosix("a\\b", "\\");                  // "a/b"
 findUp("package.json", process.cwd());  // the nearest file of the name, or null
 ```
+
+Three functions give keys for a comparison of paths:
+
+```ts
+import { nameKey, pathKey, pathKeys } from "@mark1russell7/files";
+
+pathKey("C:\\Git\\A.txt", "win32");     // "c:/git/a.txt": one key for a map or a set
+pathKey("/srv/A", "linux");             // "/srv/A": on Linux, the case is significant
+nameKey("DB. ");                        // "db": the name that Windows opens
+pathKeys("Products\\Ideas./I1");        // ["products", "ideas", "i1"]
+```
+
+A guard that refuses a name compares `nameKey` on each platform. The segments `.` and `..` give an empty key. The function does not know the short names and the streams of Windows.
 
 ## ZIP archives
 
@@ -166,6 +179,33 @@ isFileMode("648"); // false
 - `lsMode` and `statMode` throw a `RangeError` for a text that is not a mode. Use `isFileMode` to examine the text first.
 
 The entry `@mark1russell7/files/mode` imports no module. A browser can load it. The root entry also exports these functions.
+
+## A cache of the text of files
+
+The entry `@mark1russell7/files/text-cache` has `FileTextCache`. A server that reads the same files at each request takes an unchanged file from memory.
+
+```ts
+import { FileTextCache, filesMark } from "@mark1russell7/files/text-cache";
+
+const cache = new FileTextCache(50_000_000);
+cache.read("data/a.json").text;    // one stat and one read
+cache.read("data/a.json").text;    // one stat: the text comes from memory
+cache.forget("data/a.json");       // the next read reads the file again
+cache.counts();                    // { hits: 1, reads: 1, entries: 0, … }
+
+filesMark(["a.json", "b.json"]);   // the same text while no file changes
+```
+
+- Each read examines the file with one `stat`. It compares the file id, the size, and the times of the last write and the last change.
+- A write with a temporary file and a rename is always a change, because it makes a new file id.
+- Two writes in place of the same size in one tick of the clock can have the same stats. Call `forget` after such a write, or from a watch.
+- A file that changes during its read does not go into memory.
+- The entry with the oldest read goes first when the text passes the limit. One character counts as one byte.
+- With no argument, the limit is 160 MiB, and one eighth of the heap limit at most.
+- `fit` sets the limit from the size of the files. `cacheBytesFor` gives that number: three times the data, inside the same bounds.
+- `read` throws the error of `node:fs`, for example for a missing file. The functions block, as `readFileSync` does.
+
+The class writes no telemetry. Give the numbers of `counts` to your own metrics.
 
 ## URL paths
 

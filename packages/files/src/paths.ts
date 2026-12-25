@@ -1,5 +1,5 @@
 /**
- * Paths: the home folder, a path inside a folder, `/` separators and the nearest file of a name.
+ * Paths: the home folder, a path inside a folder, `/` separators, keys for a comparison and the nearest file of a name.
  * The functions use only `node:` modules.
  */
 
@@ -66,6 +66,34 @@ export function samePath(left: string, right: string, platform: NodeJS.Platform 
  */
 export function toPosix(path: string, separator: string = sep): string {
   return separator === "/" ? path : path.split(separator).join("/");
+}
+
+/**
+ * This function gives the key of a path for a map or a set: `/` separators, and lower case on Windows and macOS.
+ * The rules of `platform` apply. The default is the system of the host. The function does not resolve `.` and `..`.
+ */
+export function pathKey(path: string, platform: NodeJS.Platform = HOST): string {
+  const slashes = path.replaceAll("\\", "/");
+  return platform === "win32" || platform === "darwin" ? slashes.toLowerCase() : slashes;
+}
+
+/**
+ * This function gives the name of one file or folder as Windows opens it: lower case, with no dots and no spaces at the end.
+ * Thus `DB`, `db.` and `db ` give `db`. A guard that refuses a name compares this key on each platform.
+ * The function does not know the short names (`PROGRA~1`) and the streams (`a.txt:b`) of Windows.
+ */
+export function nameKey(name: string): string {
+  let end = name.length;
+  while (end > 0 && /[.\s]/.test(name.charAt(end - 1))) end -= 1;
+  return name.slice(0, end).toLowerCase();
+}
+
+/**
+ * This function gives the key (`nameKey`) of each segment of a path. It splits at each `/` and each `\`, and drops the empty segments.
+ * The segments `.` and `..` give an empty key, so a guard can refuse them.
+ */
+export function pathKeys(path: string): string[] {
+  return path.split(/[\\/]/).filter((segment) => segment !== "").map(nameKey);
 }
 
 /**
