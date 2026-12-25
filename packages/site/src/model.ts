@@ -178,7 +178,7 @@ export interface HomeResult {
 
 /** This function expands a leading `~` with the package and with `replace`, for the sample user. */
 export function homeResult(path: string): HomeResult {
-  return { expanded: expandHome(path), replaced: path.replace("~", HOME) };
+  return { expanded: expandHome(path), replaced: path.replace("~", () => HOME) };
 }
 
 // 6. Find up
