@@ -12,7 +12,7 @@ The entry `./atomic` of `@mark1russell7/files` is the one home of the atomic wri
 
 To apply a patch, do these steps in a clone of its repository:
 
-1. Start `git apply <patch>`.
+1. Start `git apply --3way <patch>`. When `main` is newer than the commit below, `--3way` merges the patch.
 2. Start `pnpm install`. The patches do not have the lockfile.
 3. Start the tests and the type check of the changed packages.
 

@@ -171,6 +171,8 @@ describe("two processes that write one file", () => {
   });
 });
 
+// Only Windows refuses this rename, so only a run on Windows examines the retry here. On each other platform, the first
+// rename passes. The tests of atomic-steps.test.ts and atomic-faults.test.ts give the refusal on each platform.
 describe("a target that a reader has open", () => {
   it("gets its new content after the reader closes it", { timeout: LIMIT_MS }, async () => {
     writeFileSync(file, OLD);

@@ -1,6 +1,6 @@
 diff --git a/.changeset/atomic-write-home.md b/.changeset/atomic-write-home.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca39e5515cb8af66155b0680cadeda7e4ed6bf7f
+index 0000000000000000000000000000000000000000..ce00cdc5eb61ce5c581db426403c158753f1fb6b
 --- /dev/null
 +++ b/.changeset/atomic-write-home.md
 @@ -0,0 +1,16 @@
@@ -18,7 +18,7 @@ index 0000000000000000000000000000000000000000..ca39e5515cb8af66155b0680cadeda7e
 +
 +- `@procedures/fs/files` exports `writeFileAtomic()` and `writeFileAtomicSync()` from the home. The names and the options are the same.
 +- A close of the temporary file that fails does not close the same descriptor two times.
-+- The file stores of `@procedures/store` and the kept tiles of `@procedures/geo` use the function of the home. The file stores now flush the file to the disk before the rename.
++- The file stores of `@procedures/store` and the kept tiles of `@procedures/geo` use the function of the home. The program store now flushes its file to the disk before the rename.
 +- An archive, a download of S3, a shot of a page and a copy of a database try the last rename again while Windows holds the target.
 diff --git a/packages/archive/package.json b/packages/archive/package.json
 index b2f5cb66978e9e539c336f4e85a7636b4e5800d7..dab36adfc506629c1847173af00678646f81a0d4 100644
@@ -1219,7 +1219,7 @@ index 2e6dff0ea54ddb6430a8ec67dcc4b1abb0b245e7..b180efcf865ff295bd48036609199ca3
  
    /**
 diff --git a/packages/client-store/src/storage/file-queue.ts b/packages/client-store/src/storage/file-queue.ts
-index 3d98831295e4df704be5c28bee5397f8cbcfcb9b..5842e45195963843a9be7c74a8b58f88ec49cc70 100644
+index 3d98831295e4df704be5c28bee5397f8cbcfcb9b..ef85edad532f9db0d235ece0a2b9ce847b4c0866 100644
 --- a/packages/client-store/src/storage/file-queue.ts
 +++ b/packages/client-store/src/storage/file-queue.ts
 @@ -12,8 +12,9 @@
@@ -1233,7 +1233,7 @@ index 3d98831295e4df704be5c28bee5397f8cbcfcb9b..5842e45195963843a9be7c74a8b58f88
  import { retryOnContention } from "../program-store/file.js";
  import { isQueuedOperation, type QueuedOperation, type QueueStore } from "./queue.js";
  
-@@ -90,14 +91,7 @@ export class FileQueueStore implements QueueStore {
+@@ -90,14 +91,8 @@ export class FileQueueStore implements QueueStore {
    /** Write the file through a temporary file and a rename. */
    private async write(operations: QueuedOperation[]): Promise<void> {
      await mkdir(dirname(this.path), { recursive: true });
@@ -1245,7 +1245,8 @@ index 3d98831295e4df704be5c28bee5397f8cbcfcb9b..5842e45195963843a9be7c74a8b58f88
 -      await rm(temporary, { force: true });
 -      throw error;
 -    }
-+    await writeFileAtomic(this.path, operations.map((operation) => `${JSON.stringify(operation)}\n`).join(""));
++    // An append does not wait for the disk, so a replace does not wait for it either.
++    await writeFileAtomic(this.path, operations.map((operation) => `${JSON.stringify(operation)}\n`).join(""), { fsync: false });
    }
  
    private serial<R>(run: () => Promise<R>): Promise<R> {
