@@ -75,6 +75,16 @@ readZipEntries: build/archive.d.ts#readZipEntries
 streamZipEntry: build/archive.d.ts#streamZipEntry
 writeZipEntries: build/archive.d.ts#writeZipEntries
 
+## ./atomic (build/atomic.d.ts): names
+
+RenameRetryOptions: build/atomic.d.ts#RenameRetryOptions
+WINDOWS_RENAME_RETRY_MS: build/atomic.d.ts#WINDOWS_RENAME_RETRY_MS
+WriteFileAtomicOptions: build/atomic.d.ts#WriteFileAtomicOptions
+renameWithRetry: build/atomic.d.ts#renameWithRetry
+renameWithRetrySync: build/atomic.d.ts#renameWithRetrySync
+writeFileAtomic: build/atomic.d.ts#writeFileAtomic
+writeFileAtomicSync: build/atomic.d.ts#writeFileAtomicSync
+
 ## ./glob (build/glob.d.ts): names
 
 GlobOptions: build/glob.d.ts#GlobOptions
@@ -235,6 +245,34 @@ export declare function streamZipEntry(bytes: Uint8Array, name: string, limits?:
 
 ### build/archive.d.ts#writeZipEntries
 export declare function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array;
+
+### build/atomic.d.ts#RenameRetryOptions
+export interface RenameRetryOptions {
+  renameRetryMs?: number | undefined;
+}
+
+### build/atomic.d.ts#WINDOWS_RENAME_RETRY_MS
+export declare const WINDOWS_RENAME_RETRY_MS = 2e3;
+
+### build/atomic.d.ts#WriteFileAtomicOptions
+export interface WriteFileAtomicOptions extends RenameRetryOptions {
+  encoding?: BufferEncoding | undefined;
+  mode?: number | undefined;
+  fsync?: boolean | undefined;
+  tempName?: ((target: string) => string) | undefined;
+}
+
+### build/atomic.d.ts#renameWithRetry
+export declare function renameWithRetry(from: string, to: string, options?: RenameRetryOptions): Promise<void>;
+
+### build/atomic.d.ts#renameWithRetrySync
+export declare function renameWithRetrySync(from: string, to: string, options?: RenameRetryOptions): void;
+
+### build/atomic.d.ts#writeFileAtomic
+export declare function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options?: WriteFileAtomicOptions): Promise<void>;
+
+### build/atomic.d.ts#writeFileAtomicSync
+export declare function writeFileAtomicSync(path: string, data: string | Uint8Array, options?: WriteFileAtomicOptions): void;
 
 ### build/glob.d.ts#GlobOptions
 export interface GlobOptions {
