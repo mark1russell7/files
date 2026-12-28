@@ -6,143 +6,276 @@
 
 ## . (build/index.d.ts): names
 
-FILE_MODE_FORM: build/mode.d.ts#FILE_MODE_FORM
-type FindOptions: build/walk.d.ts#FindOptions
-type FoundEntry: build/walk.d.ts#FoundEntry
-type GlobOptions: build/glob.d.ts#GlobOptions
-type IgnoreRule: build/ignore.d.ts#IgnoreRule
-SKIPPED_FOLDERS: build/walk.d.ts#SKIPPED_FOLDERS
-type WalkEntry: build/walk.d.ts#WalkEntry
-type WalkOptions: build/walk.d.ts#WalkOptions
-compileIgnore: build/ignore.d.ts#compileIgnore
-expandHome: build/paths.d.ts#expandHome
-findEntries: build/walk.d.ts#findEntries
-findEntriesAsync: build/walk.d.ts#findEntriesAsync
-findFiles: build/walk.d.ts#findFiles
-findFilesAsync: build/walk.d.ts#findFilesAsync
-findUp: build/paths.d.ts#findUp
-globBase: build/glob.d.ts#globBase
-globToRegExp: build/glob.d.ts#globToRegExp
-isFileMode: build/mode.d.ts#isFileMode
-isGlob: build/glob.d.ts#isGlob
-isIgnored: build/ignore.d.ts#isIgnored
-isIgnoredPath: build/ignore.d.ts#isIgnoredPath
-isInside: build/paths.d.ts#isInside
-isUnderBase: build/url-path.d.ts#isUnderBase
-joinUrlPath: build/url-path.d.ts#joinUrlPath
-lsMode: build/mode.d.ts#lsMode
-matchesGlob: build/glob.d.ts#matchesGlob
-nameKey: build/paths.d.ts#nameKey
-pathKey: build/paths.d.ts#pathKey
-pathKeys: build/paths.d.ts#pathKeys
-resolvePath: build/paths.d.ts#resolvePath
-samePath: build/paths.d.ts#samePath
-statMode: build/mode.d.ts#statMode
-toPosix: build/paths.d.ts#toPosix
-walk: build/walk.d.ts#walk
-withEndSlash: build/url-path.d.ts#withEndSlash
-withoutEndSlash: build/url-path.d.ts#withoutEndSlash
+FILE_MODE_FORM: .#FILE_MODE_FORM
+type FindOptions: .#FindOptions
+type FoundEntry: .#FoundEntry
+type GlobOptions: .#GlobOptions
+type IgnoreRule: .#IgnoreRule
+SKIPPED_FOLDERS: .#SKIPPED_FOLDERS
+type WalkEntry: .#WalkEntry
+type WalkOptions: .#WalkOptions
+compileIgnore: .#compileIgnore
+expandHome: .#expandHome
+findEntries: .#findEntries
+findEntriesAsync: .#findEntriesAsync
+findFiles: .#findFiles
+findFilesAsync: .#findFilesAsync
+findUp: .#findUp
+globBase: .#globBase
+globToRegExp: .#globToRegExp
+isFileMode: .#isFileMode
+isGlob: .#isGlob
+isIgnored: .#isIgnored
+isIgnoredPath: .#isIgnoredPath
+isInside: .#isInside
+isUnderBase: .#isUnderBase
+joinUrlPath: .#joinUrlPath
+lsMode: .#lsMode
+matchesGlob: .#matchesGlob
+nameKey: .#nameKey
+pathKey: .#pathKey
+pathKeys: .#pathKeys
+resolvePath: .#resolvePath
+samePath: .#samePath
+statMode: .#statMode
+toPosix: .#toPosix
+walk: .#walk
+withEndSlash: .#withEndSlash
+withoutEndSlash: .#withoutEndSlash
 
 ## ./archive (build/archive.d.ts): names
 
-ARCHIVE_ERROR_KINDS: build/archive.d.ts#ARCHIVE_ERROR_KINDS
-ArchiveEntry: build/archive.d.ts#ArchiveEntry
-ArchiveError: build/archive.d.ts#ArchiveError
-ArchiveErrorKind: build/archive.d.ts#ArchiveErrorKind
-ArchiveLimits: build/archive.d.ts#ArchiveLimits
-ArchiveResult: build/archive.d.ts#ArchiveResult
-ArchiveStreamError: build/archive.d.ts#ArchiveStreamError
-DEFAULT_ARCHIVE_LIMITS: build/archive.d.ts#DEFAULT_ARCHIVE_LIMITS
-DEFAULT_TAR_LIMITS: build/tar.d.ts#DEFAULT_TAR_LIMITS
-DEFAULT_ZIP_STREAM_LIMITS: build/archive.d.ts#DEFAULT_ZIP_STREAM_LIMITS
-TAR_ERROR_KINDS: build/tar.d.ts#TAR_ERROR_KINDS
-type TarEntryInfo: build/tar.d.ts#TarEntryInfo
-type TarEntryKind: build/tar.d.ts#TarEntryKind
-type TarError: build/tar.d.ts#TarError
-type TarErrorKind: build/tar.d.ts#TarErrorKind
-type TarLimits: build/tar.d.ts#TarLimits
-type TarListResult: build/tar.d.ts#TarListResult
-ZipEntryInfo: build/archive.d.ts#ZipEntryInfo
-ZipListResult: build/archive.d.ts#ZipListResult
-ZipMissingEntry: build/archive.d.ts#ZipMissingEntry
-ZipStreamLimits: build/archive.d.ts#ZipStreamLimits
-ZipStreamResult: build/archive.d.ts#ZipStreamResult
-ZipWriteEntry: build/archive.d.ts#ZipWriteEntry
-crc32: build/archive.d.ts#crc32
-listTarEntries: build/tar.d.ts#listTarEntries
-listZipEntries: build/archive.d.ts#listZipEntries
-readZipEntries: build/archive.d.ts#readZipEntries
-streamZipEntry: build/archive.d.ts#streamZipEntry
-writeZipEntries: build/archive.d.ts#writeZipEntries
+ARCHIVE_ERROR_KINDS: ./archive#ARCHIVE_ERROR_KINDS
+ArchiveEntry: ./archive#ArchiveEntry
+ArchiveError: ./archive#ArchiveError
+ArchiveErrorKind: ./archive#ArchiveErrorKind
+ArchiveLimits: ./archive#ArchiveLimits
+ArchiveResult: ./archive#ArchiveResult
+ArchiveStreamError: ./archive#ArchiveStreamError
+DEFAULT_ARCHIVE_LIMITS: ./archive#DEFAULT_ARCHIVE_LIMITS
+DEFAULT_TAR_LIMITS: ./archive#DEFAULT_TAR_LIMITS
+DEFAULT_ZIP_STREAM_LIMITS: ./archive#DEFAULT_ZIP_STREAM_LIMITS
+TAR_ERROR_KINDS: ./archive#TAR_ERROR_KINDS
+type TarEntryInfo: ./archive#TarEntryInfo
+type TarEntryKind: ./archive#TarEntryKind
+type TarError: ./archive#TarError
+type TarErrorKind: ./archive#TarErrorKind
+type TarLimits: ./archive#TarLimits
+type TarListResult: ./archive#TarListResult
+ZipEntryInfo: ./archive#ZipEntryInfo
+ZipListResult: ./archive#ZipListResult
+ZipMissingEntry: ./archive#ZipMissingEntry
+ZipStreamLimits: ./archive#ZipStreamLimits
+ZipStreamResult: ./archive#ZipStreamResult
+ZipWriteEntry: ./archive#ZipWriteEntry
+crc32: ./archive#crc32
+listTarEntries: ./archive#listTarEntries
+listZipEntries: ./archive#listZipEntries
+readZipEntries: ./archive#readZipEntries
+streamZipEntry: ./archive#streamZipEntry
+writeZipEntries: ./archive#writeZipEntries
 
 ## ./glob (build/glob.d.ts): names
 
-GlobOptions: build/glob.d.ts#GlobOptions
-globBase: build/glob.d.ts#globBase
-globToRegExp: build/glob.d.ts#globToRegExp
-isGlob: build/glob.d.ts#isGlob
-matchesGlob: build/glob.d.ts#matchesGlob
+GlobOptions: .#GlobOptions
+globBase: .#globBase
+globToRegExp: .#globToRegExp
+isGlob: .#isGlob
+matchesGlob: .#matchesGlob
 
 ## ./ignore (build/ignore.d.ts): names
 
-IgnoreRule: build/ignore.d.ts#IgnoreRule
-compileIgnore: build/ignore.d.ts#compileIgnore
-isIgnored: build/ignore.d.ts#isIgnored
-isIgnoredPath: build/ignore.d.ts#isIgnoredPath
+IgnoreRule: .#IgnoreRule
+compileIgnore: .#compileIgnore
+isIgnored: .#isIgnored
+isIgnoredPath: .#isIgnoredPath
 
 ## ./mode (build/mode.d.ts): names
 
-FILE_MODE_FORM: build/mode.d.ts#FILE_MODE_FORM
-isFileMode: build/mode.d.ts#isFileMode
-lsMode: build/mode.d.ts#lsMode
-statMode: build/mode.d.ts#statMode
+FILE_MODE_FORM: .#FILE_MODE_FORM
+isFileMode: .#isFileMode
+lsMode: .#lsMode
+statMode: .#statMode
 
 ## ./text-cache (build/text-cache.d.ts): names
 
-CacheCounts: build/text-cache.d.ts#CacheCounts
-CachedText: build/text-cache.d.ts#CachedText
-DEFAULT_CACHE_BYTES: build/text-cache.d.ts#DEFAULT_CACHE_BYTES
-FileTextCache: build/text-cache.d.ts#FileTextCache
-cacheBytesFor: build/text-cache.d.ts#cacheBytesFor
-filesMark: build/text-cache.d.ts#filesMark
+CacheCounts: ./text-cache#CacheCounts
+CachedText: ./text-cache#CachedText
+DEFAULT_CACHE_BYTES: ./text-cache#DEFAULT_CACHE_BYTES
+FileTextCache: ./text-cache#FileTextCache
+cacheBytesFor: ./text-cache#cacheBytesFor
+filesMark: ./text-cache#filesMark
 
 ## ./url-path (build/url-path.d.ts): names
 
-isUnderBase: build/url-path.d.ts#isUnderBase
-joinUrlPath: build/url-path.d.ts#joinUrlPath
-withEndSlash: build/url-path.d.ts#withEndSlash
-withoutEndSlash: build/url-path.d.ts#withoutEndSlash
+isUnderBase: .#isUnderBase
+joinUrlPath: .#joinUrlPath
+withEndSlash: .#withEndSlash
+withoutEndSlash: .#withoutEndSlash
 
 ## Declarations
 
-### build/archive.d.ts#ARCHIVE_ERROR_KINDS
+### .#FILE_MODE_FORM
+export declare const FILE_MODE_FORM: RegExp;
+
+### .#FindOptions
+export interface FindOptions {
+  readonly root: string;
+  readonly include: readonly string[];
+  readonly ignore?: readonly string[] | undefined;
+  readonly ignoreRoot?: string | undefined;
+  readonly skip?: readonly string[] | undefined;
+  readonly dot?: boolean | undefined;
+}
+
+### .#FoundEntry
+export interface FoundEntry {
+  readonly path: string;
+  readonly kind: "file" | "directory" | "symlink" | "other";
+}
+
+### .#GlobOptions
+export interface GlobOptions {
+  readonly dot?: boolean | undefined;
+}
+
+### .#IgnoreRule
+export interface IgnoreRule {
+  readonly regex: RegExp;
+  readonly negate: boolean;
+  readonly dirOnly: boolean;
+  readonly anchored: boolean;
+  readonly base: string;
+}
+
+### .#SKIPPED_FOLDERS
+export declare const SKIPPED_FOLDERS: readonly string[];
+
+### .#WalkEntry
+export interface WalkEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly kind: "file" | "directory" | "symlink" | "other";
+  readonly stats: Stats;
+}
+
+### .#WalkOptions
+export interface WalkOptions {
+  readonly exclude?: ReadonlySet<string> | undefined;
+}
+
+### .#compileIgnore
+export declare function compileIgnore(text: string, base: string): IgnoreRule[] | null;
+
+### .#expandHome
+export declare function expandHome(path: string, home?: string): string;
+
+### .#findEntries
+export declare function findEntries(options: FindOptions): FoundEntry[];
+
+### .#findEntriesAsync
+export declare function findEntriesAsync(options: FindOptions): Promise<FoundEntry[]>;
+
+### .#findFiles
+export declare function findFiles(options: FindOptions): string[];
+
+### .#findFilesAsync
+export declare function findFilesAsync(options: FindOptions): Promise<string[]>;
+
+### .#findUp
+export declare function findUp(name: string, from: string): string | null;
+
+### .#globBase
+export declare function globBase(glob: string): string;
+
+### .#globToRegExp
+export declare function globToRegExp(glob: string, options?: GlobOptions): RegExp;
+
+### .#isFileMode
+export declare function isFileMode(mode: string): boolean;
+
+### .#isGlob
+export declare function isGlob(pattern: string): boolean;
+
+### .#isIgnored
+export declare function isIgnored(path: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean;
+
+### .#isIgnoredPath
+export declare function isIgnoredPath(path: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean;
+
+### .#isInside
+export declare function isInside(folder: string, path: string, platform?: NodeJS.Platform): boolean;
+
+### .#isUnderBase
+export declare function isUnderBase(path: string, base: string): boolean;
+
+### .#joinUrlPath
+export declare function joinUrlPath(...parts: readonly string[]): string;
+
+### .#lsMode
+export declare function lsMode(mode: string): string;
+
+### .#matchesGlob
+export declare function matchesGlob(path: string, glob: string, options?: GlobOptions): boolean;
+
+### .#nameKey
+export declare function nameKey(name: string): string;
+
+### .#pathKey
+export declare function pathKey(path: string, platform?: NodeJS.Platform): string;
+
+### .#pathKeys
+export declare function pathKeys(path: string): string[];
+
+### .#resolvePath
+export declare function resolvePath(path: string, base: string, home?: string): string;
+
+### .#samePath
+export declare function samePath(left: string, right: string, platform?: NodeJS.Platform): boolean;
+
+### .#statMode
+export declare function statMode(mode: string): string;
+
+### .#toPosix
+export declare function toPosix(path: string, separator?: string): string;
+
+### .#walk
+export declare function walk(base: string, names: readonly string[], options?: WalkOptions): AsyncGenerator<WalkEntry>;
+
+### .#withEndSlash
+export declare function withEndSlash(path: string): string;
+
+### .#withoutEndSlash
+export declare function withoutEndSlash(path: string): string;
+
+### ./archive#ARCHIVE_ERROR_KINDS
 export declare const ARCHIVE_ERROR_KINDS: readonly ["not-zip", "truncated", "bad-record", "zip64", "multi-disk", "encrypted", "method", "limit", "inflate", "size", "crc"];
 
-### build/archive.d.ts#ArchiveEntry
+### ./archive#ArchiveEntry
 export interface ArchiveEntry {
   readonly name: string;
   readonly bytes: Uint8Array;
   readonly modified: Date | null;
 }
 
-### build/archive.d.ts#ArchiveError
+### ./archive#ArchiveError
 export interface ArchiveError {
   readonly kind: ArchiveErrorKind;
   readonly message: string;
   readonly entry?: string;
 }
 
-### build/archive.d.ts#ArchiveErrorKind
+### ./archive#ArchiveErrorKind
 export type ArchiveErrorKind = (typeof ARCHIVE_ERROR_KINDS)[number];
 
-### build/archive.d.ts#ArchiveLimits
+### ./archive#ArchiveLimits
 export interface ArchiveLimits {
   readonly entryBytes?: number | undefined;
   readonly totalBytes?: number | undefined;
   readonly entries?: number | undefined;
 }
 
-### build/archive.d.ts#ArchiveResult
+### ./archive#ArchiveResult
 export type ArchiveResult = {
   readonly ok: true;
   readonly entries: readonly ArchiveEntry[];
@@ -151,26 +284,73 @@ export type ArchiveResult = {
   readonly error: ArchiveError;
 };
 
-### build/archive.d.ts#ArchiveStreamError
+### ./archive#ArchiveStreamError
 export declare class ArchiveStreamError extends Error {
   readonly error: ArchiveError;
   constructor(error: ArchiveError);
 }
 
-### build/archive.d.ts#DEFAULT_ARCHIVE_LIMITS
+### ./archive#DEFAULT_ARCHIVE_LIMITS
 export declare const DEFAULT_ARCHIVE_LIMITS: {
   readonly entryBytes: number;
   readonly totalBytes: number;
   readonly entries: number;
 };
 
-### build/archive.d.ts#DEFAULT_ZIP_STREAM_LIMITS
+### ./archive#DEFAULT_TAR_LIMITS
+export declare const DEFAULT_TAR_LIMITS: {
+  readonly entries: number;
+  readonly totalBytes: number;
+};
+
+### ./archive#DEFAULT_ZIP_STREAM_LIMITS
 export declare const DEFAULT_ZIP_STREAM_LIMITS: {
   readonly entryBytes: number;
   readonly entries: number;
 };
 
-### build/archive.d.ts#ZipEntryInfo
+### ./archive#TAR_ERROR_KINDS
+export declare const TAR_ERROR_KINDS: readonly ["not-tar", "truncated", "bad-record", "limit", "gunzip"];
+
+### ./archive#TarEntryInfo
+export interface TarEntryInfo {
+  readonly name: string;
+  readonly kind: TarEntryKind;
+  readonly size: number;
+  readonly mode: number | null;
+  readonly modified: Date | null;
+  readonly linkTarget: string | null;
+}
+
+### ./archive#TarEntryKind
+export type TarEntryKind = "file" | "directory" | "symlink" | "hardlink" | "other";
+
+### ./archive#TarError
+export interface TarError {
+  readonly kind: TarErrorKind;
+  readonly message: string;
+  readonly entry?: string;
+}
+
+### ./archive#TarErrorKind
+export type TarErrorKind = (typeof TAR_ERROR_KINDS)[number];
+
+### ./archive#TarLimits
+export interface TarLimits {
+  readonly entries?: number | undefined;
+  readonly totalBytes?: number | undefined;
+}
+
+### ./archive#TarListResult
+export type TarListResult = {
+  readonly ok: true;
+  readonly entries: readonly TarEntryInfo[];
+} | {
+  readonly ok: false;
+  readonly error: TarError;
+};
+
+### ./archive#ZipEntryInfo
 export interface ZipEntryInfo {
   readonly name: string;
   readonly method: 0 | 8;
@@ -181,7 +361,7 @@ export interface ZipEntryInfo {
   readonly modified: Date | null;
 }
 
-### build/archive.d.ts#ZipListResult
+### ./archive#ZipListResult
 export type ZipListResult = {
   readonly ok: true;
   readonly entries: readonly ZipEntryInfo[];
@@ -190,20 +370,20 @@ export type ZipListResult = {
   readonly error: ArchiveError;
 };
 
-### build/archive.d.ts#ZipMissingEntry
+### ./archive#ZipMissingEntry
 export interface ZipMissingEntry {
   readonly kind: "missing";
   readonly message: string;
   readonly entry: string;
 }
 
-### build/archive.d.ts#ZipStreamLimits
+### ./archive#ZipStreamLimits
 export interface ZipStreamLimits {
   readonly entryBytes?: number | undefined;
   readonly entries?: number | undefined;
 }
 
-### build/archive.d.ts#ZipStreamResult
+### ./archive#ZipStreamResult
 export type ZipStreamResult = {
   readonly ok: true;
   readonly entry: ZipEntryInfo;
@@ -213,7 +393,7 @@ export type ZipStreamResult = {
   readonly error: ArchiveError | ZipMissingEntry;
 };
 
-### build/archive.d.ts#ZipWriteEntry
+### ./archive#ZipWriteEntry
 export interface ZipWriteEntry {
   readonly name: string;
   readonly bytes: Uint8Array;
@@ -221,146 +401,25 @@ export interface ZipWriteEntry {
   readonly method?: 0 | 8;
 }
 
-### build/archive.d.ts#crc32
+### ./archive#crc32
 export declare function crc32(bytes: Uint8Array): number;
 
-### build/archive.d.ts#listZipEntries
-export declare function listZipEntries(bytes: Uint8Array, limits?: Pick<ArchiveLimits, "entries">): ZipListResult;
-
-### build/archive.d.ts#readZipEntries
-export declare function readZipEntries(bytes: Uint8Array, limits?: ArchiveLimits): ArchiveResult;
-
-### build/archive.d.ts#streamZipEntry
-export declare function streamZipEntry(bytes: Uint8Array, name: string, limits?: ZipStreamLimits): ZipStreamResult;
-
-### build/archive.d.ts#writeZipEntries
-export declare function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array;
-
-### build/glob.d.ts#GlobOptions
-export interface GlobOptions {
-  readonly dot?: boolean | undefined;
-}
-
-### build/glob.d.ts#globBase
-export declare function globBase(glob: string): string;
-
-### build/glob.d.ts#globToRegExp
-export declare function globToRegExp(glob: string, options?: GlobOptions): RegExp;
-
-### build/glob.d.ts#isGlob
-export declare function isGlob(pattern: string): boolean;
-
-### build/glob.d.ts#matchesGlob
-export declare function matchesGlob(path: string, glob: string, options?: GlobOptions): boolean;
-
-### build/ignore.d.ts#IgnoreRule
-export interface IgnoreRule {
-  readonly regex: RegExp;
-  readonly negate: boolean;
-  readonly dirOnly: boolean;
-  readonly anchored: boolean;
-  readonly base: string;
-}
-
-### build/ignore.d.ts#compileIgnore
-export declare function compileIgnore(text: string, base: string): IgnoreRule[] | null;
-
-### build/ignore.d.ts#isIgnored
-export declare function isIgnored(path: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean;
-
-### build/ignore.d.ts#isIgnoredPath
-export declare function isIgnoredPath(path: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean;
-
-### build/mode.d.ts#FILE_MODE_FORM
-export declare const FILE_MODE_FORM: RegExp;
-
-### build/mode.d.ts#isFileMode
-export declare function isFileMode(mode: string): boolean;
-
-### build/mode.d.ts#lsMode
-export declare function lsMode(mode: string): string;
-
-### build/mode.d.ts#statMode
-export declare function statMode(mode: string): string;
-
-### build/paths.d.ts#expandHome
-export declare function expandHome(path: string, home?: string): string;
-
-### build/paths.d.ts#findUp
-export declare function findUp(name: string, from: string): string | null;
-
-### build/paths.d.ts#isInside
-export declare function isInside(folder: string, path: string, platform?: NodeJS.Platform): boolean;
-
-### build/paths.d.ts#nameKey
-export declare function nameKey(name: string): string;
-
-### build/paths.d.ts#pathKey
-export declare function pathKey(path: string, platform?: NodeJS.Platform): string;
-
-### build/paths.d.ts#pathKeys
-export declare function pathKeys(path: string): string[];
-
-### build/paths.d.ts#resolvePath
-export declare function resolvePath(path: string, base: string, home?: string): string;
-
-### build/paths.d.ts#samePath
-export declare function samePath(left: string, right: string, platform?: NodeJS.Platform): boolean;
-
-### build/paths.d.ts#toPosix
-export declare function toPosix(path: string, separator?: string): string;
-
-### build/tar.d.ts#DEFAULT_TAR_LIMITS
-export declare const DEFAULT_TAR_LIMITS: {
-  readonly entries: number;
-  readonly totalBytes: number;
-};
-
-### build/tar.d.ts#TAR_ERROR_KINDS
-export declare const TAR_ERROR_KINDS: readonly ["not-tar", "truncated", "bad-record", "limit", "gunzip"];
-
-### build/tar.d.ts#TarEntryInfo
-export interface TarEntryInfo {
-  readonly name: string;
-  readonly kind: TarEntryKind;
-  readonly size: number;
-  readonly mode: number | null;
-  readonly modified: Date | null;
-  readonly linkTarget: string | null;
-}
-
-### build/tar.d.ts#TarEntryKind
-export type TarEntryKind = "file" | "directory" | "symlink" | "hardlink" | "other";
-
-### build/tar.d.ts#TarError
-export interface TarError {
-  readonly kind: TarErrorKind;
-  readonly message: string;
-  readonly entry?: string;
-}
-
-### build/tar.d.ts#TarErrorKind
-export type TarErrorKind = (typeof TAR_ERROR_KINDS)[number];
-
-### build/tar.d.ts#TarLimits
-export interface TarLimits {
-  readonly entries?: number | undefined;
-  readonly totalBytes?: number | undefined;
-}
-
-### build/tar.d.ts#TarListResult
-export type TarListResult = {
-  readonly ok: true;
-  readonly entries: readonly TarEntryInfo[];
-} | {
-  readonly ok: false;
-  readonly error: TarError;
-};
-
-### build/tar.d.ts#listTarEntries
+### ./archive#listTarEntries
 export declare function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits?: TarLimits): Promise<TarListResult>;
 
-### build/text-cache.d.ts#CacheCounts
+### ./archive#listZipEntries
+export declare function listZipEntries(bytes: Uint8Array, limits?: Pick<ArchiveLimits, "entries">): ZipListResult;
+
+### ./archive#readZipEntries
+export declare function readZipEntries(bytes: Uint8Array, limits?: ArchiveLimits): ArchiveResult;
+
+### ./archive#streamZipEntry
+export declare function streamZipEntry(bytes: Uint8Array, name: string, limits?: ZipStreamLimits): ZipStreamResult;
+
+### ./archive#writeZipEntries
+export declare function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array;
+
+### ./text-cache#CacheCounts
 export interface CacheCounts {
   readonly hits: number;
   readonly reads: number;
@@ -371,16 +430,16 @@ export interface CacheCounts {
   readonly clears: number;
 }
 
-### build/text-cache.d.ts#CachedText
+### ./text-cache#CachedText
 export interface CachedText {
   readonly text: string;
   readonly stats: Stats;
 }
 
-### build/text-cache.d.ts#DEFAULT_CACHE_BYTES
+### ./text-cache#DEFAULT_CACHE_BYTES
 export declare const DEFAULT_CACHE_BYTES: number;
 
-### build/text-cache.d.ts#FileTextCache
+### ./text-cache#FileTextCache
 export declare class FileTextCache {
   constructor(maxBytes?: number);
   get maxBytes(): number;
@@ -391,67 +450,8 @@ export declare class FileTextCache {
   counts(): CacheCounts;
 }
 
-### build/text-cache.d.ts#cacheBytesFor
+### ./text-cache#cacheBytesFor
 export declare function cacheBytesFor(dataBytes: number, heapBytes?: number): number;
 
-### build/text-cache.d.ts#filesMark
+### ./text-cache#filesMark
 export declare function filesMark(files: readonly string[]): string;
-
-### build/url-path.d.ts#isUnderBase
-export declare function isUnderBase(path: string, base: string): boolean;
-
-### build/url-path.d.ts#joinUrlPath
-export declare function joinUrlPath(...parts: readonly string[]): string;
-
-### build/url-path.d.ts#withEndSlash
-export declare function withEndSlash(path: string): string;
-
-### build/url-path.d.ts#withoutEndSlash
-export declare function withoutEndSlash(path: string): string;
-
-### build/walk.d.ts#FindOptions
-export interface FindOptions {
-  readonly root: string;
-  readonly include: readonly string[];
-  readonly ignore?: readonly string[] | undefined;
-  readonly ignoreRoot?: string | undefined;
-  readonly skip?: readonly string[] | undefined;
-  readonly dot?: boolean | undefined;
-}
-
-### build/walk.d.ts#FoundEntry
-export interface FoundEntry {
-  readonly path: string;
-  readonly kind: "file" | "directory" | "symlink" | "other";
-}
-
-### build/walk.d.ts#SKIPPED_FOLDERS
-export declare const SKIPPED_FOLDERS: readonly string[];
-
-### build/walk.d.ts#WalkEntry
-export interface WalkEntry {
-  readonly name: string;
-  readonly path: string;
-  readonly kind: "file" | "directory" | "symlink" | "other";
-  readonly stats: Stats;
-}
-
-### build/walk.d.ts#WalkOptions
-export interface WalkOptions {
-  readonly exclude?: ReadonlySet<string> | undefined;
-}
-
-### build/walk.d.ts#findEntries
-export declare function findEntries(options: FindOptions): FoundEntry[];
-
-### build/walk.d.ts#findEntriesAsync
-export declare function findEntriesAsync(options: FindOptions): Promise<FoundEntry[]>;
-
-### build/walk.d.ts#findFiles
-export declare function findFiles(options: FindOptions): string[];
-
-### build/walk.d.ts#findFilesAsync
-export declare function findFilesAsync(options: FindOptions): Promise<string[]>;
-
-### build/walk.d.ts#walk
-export declare function walk(base: string, names: readonly string[], options?: WalkOptions): AsyncGenerator<WalkEntry>;
