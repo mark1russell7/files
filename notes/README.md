@@ -1,6 +1,6 @@
 # Patches of the atomic write
 
-The entry `./atomic` of `@mark1russell7/files` is the one home of the atomic write. These patches put the other copies on it. The patches of systems, client and headroom wait for the first version on npm that has the entry. Without that version, their install fails. The version 0.0.17 does not have the entry.
+The entry `./atomic` of `@mark1russell7/files` is the one home of the atomic write. These patches put the other copies on it. The patches of systems, client and headroom wait for the first version on npm that has the entry. Without that version, their install fails. The version 0.0.17 does not have the entry. The patches name `^0.0.18`, the next version. A caret range of a `0.0.z` version accepts that one version only, so write the version of the release when it is a different one.
 
 | Patch | Repository | What it does |
 | --- | --- | --- |

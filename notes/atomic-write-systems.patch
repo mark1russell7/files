@@ -28,7 +28,7 @@ index 6f9ed1748a200b81b70a4803c8e724f9b37661cd..b0181771978987718b2f68461e30249e
      "prepublishOnly": "node ../../scripts/publish-guard.mjs && pnpm build"
    },
    "dependencies": {
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@mark1russell7/harness": "workspace:^",
      "@mark1russell7/quantity": "workspace:^",
      "@mark1russell7/rigor-statistics": "^0.2.1",
@@ -105,7 +105,7 @@ index 86f8a0e3445972041209e083bfa6981927deb47f..f6e49c91447a66e259e2e3edb556605b
      "@mark1russell7/algebra": "workspace:^",
      "@mark1russell7/collections": "0.12.5",
 -    "@mark1russell7/files": "^0.0.3",
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@mark1russell7/optional": "^1.9.0",
      "@mark1russell7/quantity": "workspace:^",
      "@mark1russell7/rational": "^0.1.2",

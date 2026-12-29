@@ -228,6 +228,7 @@ await renameWithRetry("next.log", "old.log");               // the rename alone,
 - On Windows, the rename gives `EPERM`, `EACCES` or `EBUSY` while another program has the target open. The functions try again for 2 seconds.
 - `renameRetryMs` sets this time. The default is 0 on the other platforms.
 - After a failure, for example a full disk, the function removes the temporary file and throws the error. The target keeps its old bytes.
+- One failure comes after the rename: the flush of the folder on Linux and macOS. The function throws its error, and the target has the new bytes.
 - A process that stops in the middle leaves the target whole. Its temporary file `.<name>.<16 hex digits>.tmp` stays in the folder.
 - The new file gets the permissions of the old file, or `mode`. It does not get the owner of the old file.
 - A symbolic link stays a link, and its target gets the new bytes. A link with no target becomes the new file.

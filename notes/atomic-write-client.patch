@@ -29,7 +29,7 @@ index b2f5cb66978e9e539c336f4e85a7636b4e5800d7..dab36adfc506629c1847173af0067864
    },
    "dependencies": {
 -    "@mark1russell7/files": "^0.0.14",
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@procedures/client": "workspace:^",
      "@procedures/fs": "workspace:^",
      "tar": "^8.0.0",
@@ -65,7 +65,7 @@ index 33aff99fb41d5386a5425c50a785a309c3fdbc4a..bc14a24ab4a1ada53adc1d0f4235d9ae
    },
    "dependencies": {
      "@mark1russell7/algebra": "^0.9.23",
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@opentelemetry/api": "^1.10.0",
      "@procedures/http": "workspace:^",
      "@procedures/shell": "workspace:^"
@@ -102,7 +102,7 @@ index e51aaf88a21ef7bade3226b9d9fb9854edf948ac..4d00bfcb82273eb3ba2c91efce9280ac
    "dependencies": {
      "@mark1russell7/collections": "^0.13.3",
 -    "@mark1russell7/files": "^0.0.4",
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@procedures/client": "workspace:^",
      "zod": "^4.6.5"
    },
@@ -1097,7 +1097,7 @@ index a1b28c5b217a321320eeecdeadea7574234cd35b..4d2a5424895af7dd4a3205953714b824
    "dependencies": {
      "@aws-sdk/client-s3": "^3.705.0",
      "@aws-sdk/s3-request-presigner": "3.1182.0",
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@procedures/client": "workspace:^",
      "zod": "^4.6.5"
    },
@@ -1147,7 +1147,7 @@ index 2f0f3d4a466a6012188be74724621c99739730d6..d96bdc921e68c69de2ab0b39a6e39860
      "procedures": "./dist/register.js"
    },
    "dependencies": {
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@mark1russell7/otel-ts": "^0.16.9",
      "@mark1russell7/sqlite": "^0.10.8",
      "@mark1russell7/text": "^0.0.49",
@@ -1183,7 +1183,7 @@ index d8fe21b5e40f1c4cb02eedc163a8499106211ee3..78ca6c3c45ff1f5059f4af604c843b2b
      ]
    },
    "dependencies": {
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@mark1russell7/service": "^0.15.1",
      "@procedures/client": "workspace:^",
      "@procedures/collections": "workspace:^",
@@ -1258,7 +1258,7 @@ index e04fd83e2ae2338516732572abad713d5c70f63d..76049694ebb05027d74fbb51d0a74bd1
      "test:watch": "vitest"
    },
    "dependencies": {
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@mark1russell7/geo": "^0.5.32",
      "@mark1russell7/optional": "^1.10.1",
      "@mark1russell7/rigor-statistics": "^0.2.19",

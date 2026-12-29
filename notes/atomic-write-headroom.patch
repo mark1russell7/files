@@ -6,7 +6,7 @@ index c8584c82831ee3c7aab05930abc5650bd112b456..fe5c347146939ae0d6997b6a6ea08925
    "dependencies": {
      "@mark1russell7/algebra": "^0.9.18",
      "@mark1russell7/collections": "^0.11.3",
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@mark1russell7/optional": "^1.6.0",
      "@mark1russell7/otel-ts": "^0.21.5",
      "@mark1russell7/rigor-statistics": "^0.2.9",
@@ -81,7 +81,7 @@ index 5283c5e5b8c709661baced2e6852ab651464feb7..8ff63c4bd14890d88bcc2b26c694ddd3
      "@headroom/core": "workspace:*",
      "@mark1russell7/algebra": "^0.9.18",
 -    "@mark1russell7/files": "^0.0.15",
-+    "@mark1russell7/files": "^0.0.16",
++    "@mark1russell7/files": "^0.0.18",
      "@mark1russell7/otel-ts": "^0.21.5",
      "@mark1russell7/rigor-generators": "^0.2.0",
      "@mark1russell7/rigor-statistics": "^0.2.9",

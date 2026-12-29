@@ -1,3 +1,5 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 3b0ccf5..2ceada2 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
 @@ -1,5 +1,5 @@
@@ -7,12 +9,12 @@
  # typecheck, lint, check:conventions, test, build in each package that has it, check:boundaries, check:api and lint:ste).
  name: CI
  
-@@ -27,6 +27,8 @@
+@@ -27,6 +27,8 @@ defaults:
  jobs:
    ci:
-     uses: mark1russell7/template/.github/workflows/reusable-ci.yml@a55d71a690c38429fdaee0ec15e8863f1df45970 # main
+     uses: mark1russell7/template/.github/workflows/reusable-ci.yml@cbd0104d93686bd284534eb6cbedd17cfbbba329 # main
 +    with:
 +      os: '["ubuntu-latest", "windows-latest"]'
+     secrets:
+       CONVENTIONS_PRIVATE_NAMES: ${{ secrets.CONVENTIONS_PRIVATE_NAMES }}
  
-   # Each preset of `pnpm package add` makes a package, and that package passes its typecheck and its tests.
-   # The tests of the preset service hold its entry to describe() and lint() of @mark1russell7/service (OTH-5).
