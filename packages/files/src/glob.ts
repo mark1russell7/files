@@ -9,6 +9,8 @@
  * - `[abc]` or `[!abc]` matches one character of a set, or one character that is not in the set.
  * - `{a,b}` matches one of the alternatives. The alternatives can have globs and groups.
  *
+ * With the option `slash`, the wildcards also match a `/`, and `**` has the same meaning as `*`.
+ *
  * A pattern uses `/`. The functions read a `\` as `/`, and they remove a leading `./`.
  */
 
@@ -78,8 +80,10 @@ function source(glob: string, dot: boolean, slash: boolean, start: boolean): str
   // A wildcard at the start of a segment does not match a leading "." when `dot` is false
   const guard = dot ? "" : "(?!\\.)";
   const segment = `${guard}[^/]+`;
+  // A wildcard that crosses a "/" does not match the "." of the next segment when `dot` is false
+  const step = slash && !dot ? "(?!/\\.)" : "";
   // One character of a wildcard. `[^]` is each character, also the end of a line
-  const one = slash ? "[^]" : "[^/]";
+  const one = slash ? `(?:${step}[^])` : "[^/]";
   let out = "";
   let index = 0;
   while (index < glob.length) {
@@ -120,7 +124,7 @@ function source(glob: string, dot: boolean, slash: boolean, start: boolean): str
         let set = glob.slice(index + 1, close).replaceAll("\\", "\\\\");
         // A negated set matches "/" only with the option `slash`
         if (set.startsWith("!") || set.startsWith("^")) set = `^${slash ? "" : "/"}${set.slice(1)}`;
-        out += `${atStart ? guard : ""}[${set}]`;
+        out += `${atStart ? guard : ""}${step}[${set}]`;
         index = close + 1;
         continue;
       }

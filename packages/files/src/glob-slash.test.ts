@@ -48,8 +48,11 @@ describe("the option slash", () => {
   });
 
   it("keeps the option dot at the start of a segment", () => {
-    const match = (path: string): boolean => globToRegExp("*.ts", { slash: true, dot: false }).test(path);
-    expect([match("a/b.ts"), match(".a/b.ts")]).toEqual([true, false]);
+    const match = (glob: string, path: string): boolean => globToRegExp(glob, { slash: true, dot: false }).test(path);
+    expect([match("*.ts", "a/b.ts"), match("a/**", "a/b/c.d"), match("a?b", "a/b"), match("a[!x]b", "a/b")]).toEqual([true, true, true, true]);
+    // A wildcard that crosses a `/` does not go into a dot entry.
+    expect([match("*.ts", ".a/b.ts"), match("*.ts", "a/.b.ts"), match("a/**", "a/b/.git/config"), match("a?*", "a/.b"), match("a[!x]*", "a/.b")]).toEqual([false, false, false, false, false]);
+    expect(match("*/.git/*", "a/b/.git/config")).toBe(true);
   });
 });
 
