@@ -19,6 +19,12 @@ export interface GlobOptions {
    * With `false`, a dot entry matches only a pattern segment that starts with `.`, as in a shell.
    */
   readonly dot?: boolean | undefined;
+  /**
+   * The value `true` lets `*`, `?` and a negated set also match a `/`. Then `**` has the same meaning as `*`, and
+   * `a/**` does not match `a`. The package patterns of pnpm have this rule, for example `*` for `@scope/name`.
+   * The default is `false`.
+   */
+  readonly slash?: boolean | undefined;
 }
 
 /** The characters of a regular expression that a glob character escapes. */
@@ -68,21 +74,23 @@ function alternatives(body: string): string[] {
  * This function gives the regular expression source of `glob`. The value of `start` tells if the first
  * character of `glob` is at the start of a segment.
  */
-function source(glob: string, dot: boolean, start: boolean): string {
+function source(glob: string, dot: boolean, slash: boolean, start: boolean): string {
   // A wildcard at the start of a segment does not match a leading "." when `dot` is false
   const guard = dot ? "" : "(?!\\.)";
   const segment = `${guard}[^/]+`;
+  // One character of a wildcard. `[^]` is each character, also the end of a line
+  const one = slash ? "[^]" : "[^/]";
   let out = "";
   let index = 0;
   while (index < glob.length) {
     const char = glob.charAt(index);
     const atStart = index === 0 ? start : glob.charAt(index - 1) === "/";
-    if (char === "/" && index > 0 && glob.slice(index) === "/**") {
+    if (!slash && char === "/" && index > 0 && glob.slice(index) === "/**") {
       // "a/**" matches "a" and each path under it
       out += dot ? "(?:/.*)?" : `(?:/(?:${segment})?)*`;
       break;
     }
-    if (char === "*" && glob.charAt(index + 1) === "*" && atStart) {
+    if (!slash && char === "*" && glob.charAt(index + 1) === "*" && atStart) {
       const after = glob.charAt(index + 2);
       if (after === "/") {
         // "**/" matches zero or more whole segments
@@ -97,12 +105,12 @@ function source(glob: string, dot: boolean, start: boolean): string {
       }
     }
     if (char === "*") {
-      out += `${atStart ? guard : ""}[^/]*`;
+      out += `${atStart ? guard : ""}${one}*`;
       while (glob.charAt(index) === "*") index++;
       continue;
     }
     if (char === "?") {
-      out += `${atStart ? guard : ""}[^/]`;
+      out += `${atStart ? guard : ""}${one}`;
       index++;
       continue;
     }
@@ -110,8 +118,8 @@ function source(glob: string, dot: boolean, start: boolean): string {
       const close = glob.indexOf("]", index + 1);
       if (close > index + 1) {
         let set = glob.slice(index + 1, close).replaceAll("\\", "\\\\");
-        // A negated set does not match "/" either
-        if (set.startsWith("!") || set.startsWith("^")) set = `^/${set.slice(1)}`;
+        // A negated set matches "/" only with the option `slash`
+        if (set.startsWith("!") || set.startsWith("^")) set = `^${slash ? "" : "/"}${set.slice(1)}`;
         out += `${atStart ? guard : ""}[${set}]`;
         index = close + 1;
         continue;
@@ -120,7 +128,7 @@ function source(glob: string, dot: boolean, start: boolean): string {
     if (char === "{") {
       const close = closingBrace(glob, index);
       if (close !== -1) {
-        const parts = alternatives(glob.slice(index + 1, close)).map((part) => source(part, dot, atStart));
+        const parts = alternatives(glob.slice(index + 1, close)).map((part) => source(part, dot, slash, atStart));
         out += `(?:${parts.join("|")})`;
         index = close + 1;
         continue;
@@ -134,7 +142,7 @@ function source(glob: string, dot: boolean, start: boolean): string {
 
 /** This function gives a regular expression that matches a whole relative path with `/` for `glob`. */
 export function globToRegExp(glob: string, options: GlobOptions = {}): RegExp {
-  return new RegExp(`^${source(normalize(glob), options.dot ?? true, true)}$`);
+  return new RegExp(`^${source(normalize(glob), options.dot ?? true, options.slash ?? false, true)}$`);
 }
 
 /** This function tells if the relative path `path` with `/` matches `glob`. */

@@ -137,6 +137,7 @@ export interface FoundEntry {
 ### .#GlobOptions
 export interface GlobOptions {
   readonly dot?: boolean | undefined;
+  readonly slash?: boolean | undefined;
 }
 
 ### .#IgnoreRule
