@@ -75,6 +75,16 @@ readZipEntries: ./archive#readZipEntries
 streamZipEntry: ./archive#streamZipEntry
 writeZipEntries: ./archive#writeZipEntries
 
+## ./atomic (build/atomic.d.ts): names
+
+RenameRetryOptions: ./atomic#RenameRetryOptions
+WINDOWS_RENAME_RETRY_MS: ./atomic#WINDOWS_RENAME_RETRY_MS
+WriteFileAtomicOptions: ./atomic#WriteFileAtomicOptions
+renameWithRetry: ./atomic#renameWithRetry
+renameWithRetrySync: ./atomic#renameWithRetrySync
+writeFileAtomic: ./atomic#writeFileAtomic
+writeFileAtomicSync: ./atomic#writeFileAtomicSync
+
 ## ./glob (build/glob.d.ts): names
 
 GlobOptions: .#GlobOptions
@@ -419,6 +429,34 @@ export declare function streamZipEntry(bytes: Uint8Array, name: string, limits?:
 
 ### ./archive#writeZipEntries
 export declare function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array;
+
+### ./atomic#RenameRetryOptions
+export interface RenameRetryOptions {
+  renameRetryMs?: number | undefined;
+}
+
+### ./atomic#WINDOWS_RENAME_RETRY_MS
+export declare const WINDOWS_RENAME_RETRY_MS = 2e3;
+
+### ./atomic#WriteFileAtomicOptions
+export interface WriteFileAtomicOptions extends RenameRetryOptions {
+  encoding?: BufferEncoding | undefined;
+  mode?: number | undefined;
+  fsync?: boolean | undefined;
+  tempName?: ((target: string) => string) | undefined;
+}
+
+### ./atomic#renameWithRetry
+export declare function renameWithRetry(from: string, to: string, options?: RenameRetryOptions): Promise<void>;
+
+### ./atomic#renameWithRetrySync
+export declare function renameWithRetrySync(from: string, to: string, options?: RenameRetryOptions): void;
+
+### ./atomic#writeFileAtomic
+export declare function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options?: WriteFileAtomicOptions): Promise<void>;
+
+### ./atomic#writeFileAtomicSync
+export declare function writeFileAtomicSync(path: string, data: string | Uint8Array, options?: WriteFileAtomicOptions): void;
 
 ### ./text-cache#CacheCounts
 export interface CacheCounts {

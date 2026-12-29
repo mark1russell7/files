@@ -1,0 +1,267 @@
+diff --git a/.changeset/kind-atomic-write.md b/.changeset/kind-atomic-write.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0b2402c5e90245ae9b04100f9119de117beb0a3
+--- /dev/null
++++ b/.changeset/kind-atomic-write.md
+@@ -0,0 +1,5 @@
++---
++"@mark1russell7/kind": patch
++---
++
++The cache of the tools writes a file with `@mark1russell7/files/atomic`. Two labs that get the same tool at one time do not write the same temporary file. PATCH: the public API does not change.
+diff --git a/.changeset/service-atomic-write.md b/.changeset/service-atomic-write.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad30969c057b258169ba2ac7fa02a0670bf8ed62
+--- /dev/null
++++ b/.changeset/service-atomic-write.md
+@@ -0,0 +1,5 @@
++---
++"@mark1russell7/service": patch
++---
++
++The host replaces a file with `@mark1russell7/files/atomic`. On Windows, a rename fails while another process reads the target, and the host now tries it again for 2 seconds. Before this change, the first refusal stopped a start. A file that exists keeps its mode, and the data is on the disk before the rename. PATCH: the public API does not change.
+diff --git a/packages/kind/package.json b/packages/kind/package.json
+index 6f9ed1748a200b81b70a4803c8e724f9b37661cd..b0181771978987718b2f68461e30249e8e6b63c8 100644
+--- a/packages/kind/package.json
++++ b/packages/kind/package.json
+@@ -67,6 +67,7 @@
+     "prepublishOnly": "node ../../scripts/publish-guard.mjs && pnpm build"
+   },
+   "dependencies": {
++    "@mark1russell7/files": "^0.0.18",
+     "@mark1russell7/harness": "workspace:^",
+     "@mark1russell7/quantity": "workspace:^",
+     "@mark1russell7/rigor-statistics": "^0.2.1",
+diff --git a/packages/kind/src/helm.test.ts b/packages/kind/src/helm.test.ts
+index 33c8d3378630bb66877418b90c28b49fe4e2493e..c859f48c6757aeed4abd144529151f2521131172 100644
+--- a/packages/kind/src/helm.test.ts
++++ b/packages/kind/src/helm.test.ts
+@@ -1,4 +1,4 @@
+-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { afterEach, describe, expect, it } from "vitest";
+@@ -36,7 +36,7 @@ describe("the cache of a pinned chart", () => {
+     expect(await ensurePinnedChart(CHART, cache, get)).toBe(path);
+     expect(urls).toEqual([CHART.url]);
+     expect(sha256(readFileSync(path))).toBe(CHART.sha256);
+-    expect(existsSync(`${path}.partial`)).toBe(false);
++    expect(readdirSync(join(cache, "charts"))).toEqual(["demo-1.2.3.tgz"]);
+     expect(await ensurePinnedChart(CHART, cache, get)).toBe(path);
+     expect(urls).toHaveLength(1);
+   });
+diff --git a/packages/kind/src/tools.ts b/packages/kind/src/tools.ts
+index 60c9ff23d2d989348c0f1b5e7f53e45eba264233..694732ade153171ea7fb60d3f3dfb951756da294 100644
+--- a/packages/kind/src/tools.ts
++++ b/packages/kind/src/tools.ts
+@@ -1,9 +1,10 @@
+ import { setTimeout as sleep } from "node:timers/promises";
+ import { createHash } from "node:crypto";
+-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
++import { existsSync, mkdirSync, readFileSync } from "node:fs";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath } from "node:url";
+ import { gunzipSync } from "node:zlib";
++import { writeFileAtomicSync } from "@mark1russell7/files/atomic";
+ 
+ /**
+  * A tool is a binary that the lab downloads, at one pinned release, for each platform. The lab
+@@ -178,13 +179,10 @@ export const sha256 = (bytes: Uint8Array): string => createHash("sha256").update
+ export const toolPath = (tool: Tool, key: string = platformKey(), cache: string = cacheFolder()): string =>
+   join(cache, "tools", `${tool.name}-${tool.version}-${key}`, key.startsWith("win32") ? `${tool.name}.exe` : tool.name);
+ 
+-/** This function writes a file through a partial file, thus a stop in the middle leaves no file at the path. */
++/** This function writes a file in one step, thus a stop in the middle leaves no file at the path. */
+ export const writeWhole = (path: string, bytes: Uint8Array, executable: boolean): void => {
+   mkdirSync(dirname(path), { recursive: true });
+-  const partial = `${path}.partial`;
+-  writeFileSync(partial, bytes);
+-  if (executable) chmodSync(partial, 0o755);
+-  renameSync(partial, path);
++  writeFileAtomicSync(path, bytes, executable ? { mode: 0o755 } : {});
+ };
+ 
+ /** These are the waits in ms before the second and the third try of a download. A runner can fail to connect for a moment. */
+diff --git a/packages/service/README.md b/packages/service/README.md
+index f862a079af665893c321242352d8732f6e7123d4..0224d37b31078c27366bc1ac9625da9348b253f3 100644
+--- a/packages/service/README.md
++++ b/packages/service/README.md
+@@ -1476,7 +1476,7 @@ http.mount(folderHandler(fileURLToPath(new URL("./web/", import.meta.url))));
+ 
+ ## The host
+ 
+-`@mark1russell7/service/host` keeps programs alive on one computer, without a container platform. It installs a Windows scheduled task or a systemd user unit. A group supervisor then starts each program in sequence and starts it again after it stops. Of the modules of Node, the entry imports only `node:child_process`, `node:fs/promises`, `node:net`, `node:os` and `node:path`. The root of the package does not import it.
++`@mark1russell7/service/host` keeps programs alive on one computer, without a container platform. It installs a Windows scheduled task or a systemd user unit. A group supervisor then starts each program in sequence and starts it again after it stops. Of the modules of Node, the entry imports only `node:child_process`, `node:fs/promises`, `node:net`, `node:os` and `node:path`. It replaces a file with `@mark1russell7/files/atomic`. On Windows, a reader of the file can refuse the rename, and the host then tries again for 2 seconds. The root of the package does not import it.
+ 
+ Each effect goes through a port (`HostPorts`): the commands, the files, the processes, the network and the clock. `nodeHostPorts()` gives the ports of Node. A test gives `fakeHost()` from the testing subpath, thus it starts no process and installs no task.
+ 
+diff --git a/packages/service/package.json b/packages/service/package.json
+index 86f8a0e3445972041209e083bfa6981927deb47f..f6e49c91447a66e259e2e3edb556605b36e53986 100644
+--- a/packages/service/package.json
++++ b/packages/service/package.json
+@@ -95,7 +95,7 @@
+   "dependencies": {
+     "@mark1russell7/algebra": "workspace:^",
+     "@mark1russell7/collections": "0.12.5",
+-    "@mark1russell7/files": "^0.0.3",
++    "@mark1russell7/files": "^0.0.18",
+     "@mark1russell7/optional": "^1.9.0",
+     "@mark1russell7/quantity": "workspace:^",
+     "@mark1russell7/rational": "^0.1.2",
+diff --git a/packages/service/src/entries.test.ts b/packages/service/src/entries.test.ts
+index 4d7ed0263fc047c48f17718e3fd0895ab7485984..302e7083391eb07cd2120dc233f0a32337cbe482 100644
+--- a/packages/service/src/entries.test.ts
++++ b/packages/service/src/entries.test.ts
+@@ -633,9 +633,9 @@ describe("the rules entry: the drain rules as data, without kind and its Testcon
+ });
+ 
+ describe("the host entry: Node only, and its effects go through ports (SYS-36)", () => {
+-  it("loads only node: built-ins, quantity, the clock, the layers of collections and the escape of text, and no fakes of its tests", () => {
++  it("loads only node: built-ins, quantity, the clock, the layers of collections, the atomic write of files and the escape of text, and no fakes of its tests", () => {
+     const { files, packages } = reach("host.ts");
+-    expect(packages).toEqual(["@mark1russell7/algebra/clock", "@mark1russell7/collections/dag", "@mark1russell7/collections/graph", "@mark1russell7/quantity", "@mark1russell7/text", "node:child_process", "node:fs/promises", "node:net", "node:os", "node:path"]);
++    expect(packages).toEqual(["@mark1russell7/algebra/clock", "@mark1russell7/collections/dag", "@mark1russell7/collections/graph", "@mark1russell7/files/atomic", "@mark1russell7/quantity", "@mark1russell7/text", "node:child_process", "node:fs/promises", "node:net", "node:os", "node:path"]);
+     expect(files.filter((file) => file.includes("fake"))).toEqual([]);
+   });
+ 
+diff --git a/packages/service/src/file-log.ts b/packages/service/src/file-log.ts
+index 9b85842cdc4e8c138f5c3af297cb13e6aaec97b3..75210714c148b6254bd903145f5ea2f973b843f3 100644
+--- a/packages/service/src/file-log.ts
++++ b/packages/service/src/file-log.ts
+@@ -55,6 +55,7 @@ export const fileLog = (file: string, options: FileLogOptions = {}): FileLog =>
+         if ((error as { readonly code?: unknown }).code !== "ENOENT") throw error;
+       }
+     }
++    // One try only: a line of a log does not block the program while a reader has the file open. The next line tries again.
+     renameSync(file, `${file}.1`);
+   };
+   const line = (text: string): void => {
+diff --git a/packages/service/src/host/node.test.ts b/packages/service/src/host/node.test.ts
+index eed53980e39b4c129599813fe71125bf8efbf9e6..971bb0d862d25ae580c450be473b85bce75efca5 100644
+--- a/packages/service/src/host/node.test.ts
++++ b/packages/service/src/host/node.test.ts
+@@ -1,4 +1,6 @@
++import fs from "node:fs";
+ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
++import { syncBuiltinESMExports } from "node:module";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { describe, expect, it } from "vitest";
+@@ -33,6 +35,47 @@ describe("the file port of Node", () => {
+       await rm(dir, { recursive: true, force: true });
+     }
+   });
++
++  /**
++   * This function does `act` as on Windows while a reader has the target open: the first rename gives `code`. It gives the
++   * number of the renames. A mock of a module does not reach a package from npm, thus the function changes the built-in module.
++   */
++  const refusingOnce = async (code: string, act: () => Promise<void>): Promise<number> => {
++    const { rename } = fs.promises;
++    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
++    let renames = 0;
++    fs.promises.rename = async (from, to) => {
++      renames += 1;
++      if (renames === 1) throw Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
++      await rename(from, to);
++    };
++    syncBuiltinESMExports();
++    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
++    try {
++      await act();
++      return renames;
++    } finally {
++      Object.defineProperty(process, "platform", platform);
++      fs.promises.rename = rename;
++      syncBuiltinESMExports();
++    }
++  };
++
++  it.each(["EPERM", "EACCES", "EBUSY"])("writes and renames a file after Windows refuses the first rename with %s", async (code) => {
++    const dir = await mkdtemp(join(tmpdir(), "service-locked-"));
++    try {
++      const { files } = nodeHostPorts();
++      const path = join(dir, "state.json");
++      await writeFile(path, "old");
++      expect(await refusingOnce(code, () => files.write(path, "new"))).toBe(2);
++      expect(await readFile(path, "utf8")).toBe("new");
++      expect(await refusingOnce(code, () => files.rename(path, join(dir, "state.json.1")))).toBe(2);
++      expect(await readFile(join(dir, "state.json.1"), "utf8")).toBe("new");
++      expect(await readdir(dir)).toEqual(["state.json.1"]);
++    } finally {
++      await rm(dir, { recursive: true, force: true });
++    }
++  });
+ });
+ 
+ describe("the text of an answer, for the net port of Node", () => {
+diff --git a/packages/service/src/host/node.ts b/packages/service/src/host/node.ts
+index f7cbe675a0a1d546a789f25f450132439394bd06..a57941df98bf02c467153d14221d9d45b1bab923 100644
+--- a/packages/service/src/host/node.ts
++++ b/packages/service/src/host/node.ts
+@@ -1,9 +1,10 @@
+ import type { Serializable } from "node:child_process";
+ import { execFile, spawn as spawnChild } from "node:child_process";
+-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
++import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+ import { connect } from "node:net";
+ import { homedir, userInfo } from "node:os";
+ import { dirname } from "node:path";
++import { renameWithRetry, writeFileAtomic } from "@mark1russell7/files/atomic";
+ import type { Clock } from "../clock.ts";
+ import { realClock } from "../clock.ts";
+ import type { Logger } from "../logger.ts";
+@@ -42,8 +43,6 @@ const nodeCommands: CommandPort = {
+     }),
+ };
+ 
+-let serial = 0;
+-
+ const nodeFiles: FilePort = {
+   async read(path) {
+     try {
+@@ -55,16 +54,8 @@ const nodeFiles: FilePort = {
+   },
+   async write(path, data, options = {}) {
+     await mkdir(dirname(path), { recursive: true });
+-    serial += 1;
+-    const temporary = `${path}.${process.pid}.${serial}.tmp`;
+-    try {
+-      // The mode is on the temporary file: a write with a mode does not change the mode of a file that exists.
+-      await writeFile(temporary, data, options.private === true ? { mode: 0o600, flag: "wx" } : {});
+-      await rename(temporary, path);
+-    } catch (error) {
+-      await rm(temporary, { force: true });
+-      throw error;
+-    }
++    // On Windows, the rename fails while another process reads the file. The function then tries it again.
++    await writeFileAtomic(path, data, options.private === true ? { mode: 0o600 } : {});
+   },
+   async create(path, data) {
+     await mkdir(dirname(path), { recursive: true });
+@@ -88,7 +79,7 @@ const nodeFiles: FilePort = {
+       throw error;
+     }
+   },
+-  rename: (from, to) => rename(from, to),
++  rename: (from, to) => renameWithRetry(from, to),
+   remove: (path) => rm(path, { force: true }),
+ };
+ 
+diff --git a/packages/service/src/host/ports.ts b/packages/service/src/host/ports.ts
+index c8381ff02edc2e9f3761026b99edfc85497f3a0d..145001f69fb0b46fa36e152f4b21b39902792662 100644
+--- a/packages/service/src/host/ports.ts
++++ b/packages/service/src/host/ports.ts
+@@ -36,7 +36,10 @@ export interface WriteOptions {
+ export interface FilePort {
+   /** This method gives the text of a file in UTF-8, or null when the file does not exist. */
+   read(path: string): Promise<string | null>;
+-  /** This method writes a file. It makes the folders of the path, and it replaces the file in one step. */
++  /**
++   * This method writes a file. It makes the folders of the path, and it replaces the file in one step. A file that exists
++   * keeps its mode, unless `private` is true.
++   */
+   write(path: string, data: string | Uint8Array, options?: WriteOptions): Promise<void>;
+   /** This method makes a file only when no file has the path, and tells if it made it. It makes the folders of the path. */
+   create(path: string, data: string): Promise<boolean>;

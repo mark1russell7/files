@@ -8,6 +8,7 @@ import { lstat, readdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { globBase, globToRegExp, isGlob } from "./glob.ts";
 import { toPosix } from "./paths.ts";
+import { runAsync, runSync } from "./steps.ts";
 
 /** The names of the folders that `findFiles` does not enter by default. */
 export const SKIPPED_FOLDERS: readonly string[] = ["node_modules", ".git"];
@@ -109,20 +110,6 @@ async function answerAsync(request: Request): Promise<unknown> {
   }
 }
 
-/** This function does the steps of a walk with the sync functions of `node:fs`. */
-function runSync<T>(steps: Steps<T>): T {
-  let step = steps.next();
-  while (!step.done) step = steps.next(answerSync(step.value));
-  return step.value;
-}
-
-/** This function does the steps of a walk with `node:fs/promises`. Each request gives the event loop a turn. */
-async function runAsync<T>(steps: Steps<T>): Promise<T> {
-  let step = steps.next();
-  while (!step.done) step = steps.next(await answerAsync(step.value));
-  return step.value;
-}
-
 /** The parts of the options that the two walks use: the root, the skipped names, the glob options and the ignore test. */
 function prepare(options: FindOptions) {
   const root = resolve(options.root);
@@ -174,7 +161,7 @@ function* findFilesSteps(options: FindOptions): Steps<string[]> {
  * absolute paths, in sorted order, with no duplicates.
  */
 export function findFiles(options: FindOptions): string[] {
-  return runSync(findFilesSteps(options));
+  return runSync(findFilesSteps(options), answerSync);
 }
 
 /**
@@ -182,7 +169,7 @@ export function findFiles(options: FindOptions): string[] {
  * does not block the event loop.
  */
 export function findFilesAsync(options: FindOptions): Promise<string[]> {
-  return runAsync(findFilesSteps(options));
+  return runAsync(findFilesSteps(options), answerAsync);
 }
 
 /** This function compares two names by their code units, as the default sort does. */
@@ -252,7 +239,7 @@ function* findEntriesSteps(options: FindOptions): Steps<FoundEntry[]> {
  * symbolic link. The result is sorted by path, with no duplicates.
  */
 export function findEntries(options: FindOptions): FoundEntry[] {
-  return runSync(findEntriesSteps(options));
+  return runSync(findEntriesSteps(options), answerSync);
 }
 
 /**
@@ -260,7 +247,7 @@ export function findEntries(options: FindOptions): FoundEntry[] {
  * does not block the event loop.
  */
 export function findEntriesAsync(options: FindOptions): Promise<FoundEntry[]> {
-  return runAsync(findEntriesSteps(options));
+  return runAsync(findEntriesSteps(options), answerAsync);
 }
 
 /** One entry of a walk. */

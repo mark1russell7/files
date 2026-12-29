@@ -1,0 +1,1324 @@
+diff --git a/.changeset/atomic-write-home.md b/.changeset/atomic-write-home.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ce00cdc5eb61ce5c581db426403c158753f1fb6b
+--- /dev/null
++++ b/.changeset/atomic-write-home.md
+@@ -0,0 +1,16 @@
++---
++"@procedures/fs": patch
++"@procedures/store": patch
++"@procedures/geo": patch
++"@procedures/archive": patch
++"@procedures/s3": patch
++"@procedures/browser": patch
++"@procedures/sqlite": patch
++---
++
++The atomic write of a file has one home, the entry `./atomic` of `@mark1russell7/files`.
++
++- `@procedures/fs/files` exports `writeFileAtomic()` and `writeFileAtomicSync()` from the home. The names and the options are the same.
++- A close of the temporary file that fails does not close the same descriptor two times.
++- The file stores of `@procedures/store` and the kept tiles of `@procedures/geo` use the function of the home. The program store now flushes its file to the disk before the rename.
++- An archive, a download of S3, a shot of a page and a copy of a database try the last rename again while Windows holds the target.
+diff --git a/packages/archive/package.json b/packages/archive/package.json
+index b2f5cb66978e9e539c336f4e85a7636b4e5800d7..dab36adfc506629c1847173af00678646f81a0d4 100644
+--- a/packages/archive/package.json
++++ b/packages/archive/package.json
+@@ -80,7 +80,7 @@
+     "procedures": "./dist/register.js"
+   },
+   "dependencies": {
+-    "@mark1russell7/files": "^0.0.14",
++    "@mark1russell7/files": "^0.0.18",
+     "@procedures/client": "workspace:^",
+     "@procedures/fs": "workspace:^",
+     "tar": "^8.0.0",
+diff --git a/packages/archive/src/procedures/archive/create.ts b/packages/archive/src/procedures/archive/create.ts
+index 3d54fd31ac5c8195352e02df5b04b69a9c5d852f..887bd61915fc0e1ca3f6f945d784e2751745f08f 100644
+--- a/packages/archive/src/procedures/archive/create.ts
++++ b/packages/archive/src/procedures/archive/create.ts
+@@ -10,8 +10,9 @@
+  */
+ 
+ import { randomBytes } from "node:crypto";
+-import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
++import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+ import { dirname } from "node:path";
++import { renameWithRetry } from "@mark1russell7/files/atomic";
+ import { ArchiveError } from "../../errors.js";
+ import { DEFAULT_ARCHIVE_SETTINGS, formatOfName, type ArchiveSettings } from "../../format.js";
+ import { entryParts } from "../../paths.js";
+@@ -88,7 +89,7 @@ async function createInRoot(input: ArchiveCreateInput, settings: ArchiveSettings
+         format === "tar.gz",
+       );
+     }
+-    await rename(temporary, output);
++    await renameWithRetry(temporary, output);
+   } catch (error) {
+     await rm(temporary, { force: true });
+     throw error;
+diff --git a/packages/browser/package.json b/packages/browser/package.json
+index 33aff99fb41d5386a5425c50a785a309c3fdbc4a..bc14a24ab4a1ada53adc1d0f4235d9aece215193 100644
+--- a/packages/browser/package.json
++++ b/packages/browser/package.json
+@@ -65,6 +65,7 @@
+   },
+   "dependencies": {
+     "@mark1russell7/algebra": "^0.9.23",
++    "@mark1russell7/files": "^0.0.18",
+     "@opentelemetry/api": "^1.10.0",
+     "@procedures/http": "workspace:^",
+     "@procedures/shell": "workspace:^"
+diff --git a/packages/browser/src/shots.ts b/packages/browser/src/shots.ts
+index 61228a587a905cad70e61eaba29fd1efa2598874..b49b52a49679eea8e35025229dc1dbe0f1b69b5f 100644
+--- a/packages/browser/src/shots.ts
++++ b/packages/browser/src/shots.ts
+@@ -6,8 +6,9 @@
+  * open, and for a page whose status matters. It is also for a script that has a browser of Playwright.
+  */
+ 
+-import { mkdirSync, renameSync, rmSync } from "node:fs";
++import { mkdirSync, rmSync } from "node:fs";
+ import { dirname } from "node:path";
++import { renameWithRetry } from "@mark1russell7/files/atomic";
+ import { SpanKind, SpanStatusCode, context, trace, type Context } from "@opentelemetry/api";
+ import { BROWSER_TRACER_NAME } from "./launch.js";
+ import { watchNetwork, type QuietPage, type StreamRule } from "./network.js";
+@@ -128,7 +129,7 @@ async function takeShot(browser: ShotBrowser, shot: PageShot, options: TakeShots
+     else await network.quiet(idleMs);
+     mkdirSync(dirname(shot.file), { recursive: true });
+     await page.screenshot({ path: part, animations: "disabled" });
+-    renameSync(part, shot.file);
++    await renameWithRetry(part, shot.file);
+     return undefined;
+   } catch (error) {
+     rmSync(part, { force: true });
+diff --git a/packages/client-fs/package.json b/packages/client-fs/package.json
+index e51aaf88a21ef7bade3226b9d9fb9854edf948ac..4d00bfcb82273eb3ba2c91efce9280ac5caa46b8 100644
+--- a/packages/client-fs/package.json
++++ b/packages/client-fs/package.json
+@@ -83,7 +83,7 @@
+   },
+   "dependencies": {
+     "@mark1russell7/collections": "^0.13.3",
+-    "@mark1russell7/files": "^0.0.4",
++    "@mark1russell7/files": "^0.0.18",
+     "@procedures/client": "workspace:^",
+     "zod": "^4.6.5"
+   },
+diff --git a/packages/client-fs/src/files/atomic.faults.test.ts b/packages/client-fs/src/files/atomic.faults.test.ts
+deleted file mode 100644
+index 37bc82a8dfd1df4965f7daadc3494dfafc864453..0000000000000000000000000000000000000000
+--- a/packages/client-fs/src/files/atomic.faults.test.ts
++++ /dev/null
+@@ -1,293 +0,0 @@
+-/**
+- * writeFileAtomic and writeFileAtomicSync (roadmap O51 and O52) with faults of the file system: a
+- * locked target, errors of `realpath`, `stat`, `unlink` and of the flush of the folder, and the
+- * paths of Windows. Mocks of `node:fs/promises` and `node:fs` give the faults. They also record
+- * the path and the mode of each new temporary file.
+- */
+-
+-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import type * as fsSync from "node:fs";
+-import * as fsPromises from "node:fs/promises";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { writeFileAtomic, writeFileAtomicSync, type WriteFileAtomicOptions } from "./atomic.js";
+-
+-type Fault = { left: number; error: () => Error };
+-
+-const faults = vi.hoisted(() => ({
+-  rename: undefined as Fault | undefined,
+-  unlink: undefined as Fault | undefined,
+-  realpath: undefined as Fault | undefined,
+-  stat: undefined as Fault | undefined,
+-  folderOpen: undefined as Fault | undefined,
+-  renameCalls: 0,
+-  folderOpens: 0,
+-  temps: [] as { path: string; mode: number }[],
+-}));
+-
+-/** The error of a fault, while the fault has calls left. */
+-function take(fault: Fault | undefined): Error | undefined {
+-  if (!fault || fault.left <= 0) return undefined;
+-  fault.left--;
+-  return fault.error();
+-}
+-
+-vi.mock("node:fs/promises", async (importOriginal) => {
+-  const actual = await importOriginal<typeof fsPromises>();
+-  return {
+-    ...actual,
+-    rename: async (from: string, to: string): Promise<void> => {
+-      faults.renameCalls++;
+-      const error = take(faults.rename);
+-      if (error) throw error;
+-      await actual.rename(from, to);
+-    },
+-    unlink: async (path: string): Promise<void> => {
+-      const error = take(faults.unlink);
+-      if (error) throw error;
+-      await actual.unlink(path);
+-    },
+-    realpath: async (path: string): Promise<string> => {
+-      const error = take(faults.realpath);
+-      if (error) throw error;
+-      return actual.realpath(path);
+-    },
+-    stat: async (path: string) => {
+-      const error = take(faults.stat);
+-      if (error) throw error;
+-      return actual.stat(path);
+-    },
+-    open: async (...args: Parameters<typeof actual.open>) => {
+-      // The flush of the folder opens it with "r". The temporary file opens with "wx".
+-      if (args[1] === "r") {
+-        faults.folderOpens++;
+-        const error = take(faults.folderOpen);
+-        if (error) throw error;
+-      }
+-      const handle = await actual.open(...args);
+-      if (args[1] === "wx") faults.temps.push({ path: String(args[0]), mode: (await handle.stat()).mode & 0o777 });
+-      return handle;
+-    },
+-  };
+-});
+-
+-vi.mock("node:fs", async (importOriginal) => {
+-  const actual = await importOriginal<typeof fsSync>();
+-  const realpathSync = Object.assign((path: string) => actual.realpathSync(path), {
+-    native: (path: string): string => {
+-      const error = take(faults.realpath);
+-      if (error) throw error;
+-      return actual.realpathSync.native(path);
+-    },
+-  });
+-  return {
+-    ...actual,
+-    realpathSync,
+-    renameSync: (from: string, to: string): void => {
+-      faults.renameCalls++;
+-      const error = take(faults.rename);
+-      if (error) throw error;
+-      actual.renameSync(from, to);
+-    },
+-    unlinkSync: (path: string): void => {
+-      const error = take(faults.unlink);
+-      if (error) throw error;
+-      actual.unlinkSync(path);
+-    },
+-    statSync: (path: string) => {
+-      const error = take(faults.stat);
+-      if (error) throw error;
+-      return actual.statSync(path);
+-    },
+-    openSync: (...args: Parameters<typeof actual.openSync>): number => {
+-      if (args[1] === "r") {
+-        faults.folderOpens++;
+-        const error = take(faults.folderOpen);
+-        if (error) throw error;
+-      }
+-      const fd = actual.openSync(...args);
+-      if (args[1] === "wx") faults.temps.push({ path: String(args[0]), mode: actual.fstatSync(fd).mode & 0o777 });
+-      return fd;
+-    },
+-  };
+-});
+-
+-type Write = (path: string, data: string | Uint8Array, options?: WriteFileAtomicOptions) => Promise<void>;
+-
+-/** The two forms. The sync form runs in a promise, so a throw is a rejection. */
+-const forms: [string, Write][] = [
+-  ["writeFileAtomic", writeFileAtomic],
+-  ["writeFileAtomicSync", (path, data, options) => Promise.resolve().then(() => writeFileAtomicSync(path, data, options))],
+-];
+-
+-const IS_WINDOWS = process.platform === "win32";
+-
+-/** A Node.js error with a code. */
+-const coded = (code: string) => (): Error => Object.assign(new Error(`${code}: fault`), { code });
+-
+-/** The platform for the time of `fn`. */
+-async function onPlatform<T>(platform: NodeJS.Platform, fn: () => Promise<T>): Promise<T> {
+-  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+-  Object.defineProperty(process, "platform", { ...original, value: platform });
+-  try {
+-    return await fn();
+-  } finally {
+-    Object.defineProperty(process, "platform", original);
+-  }
+-}
+-
+-/** The removal of all the faults. */
+-function clearFaults(): void {
+-  Object.assign(faults, { rename: undefined, unlink: undefined, realpath: undefined, stat: undefined, folderOpen: undefined });
+-}
+-
+-let folder: string;
+-beforeEach(async () => {
+-  folder = await fsPromises.mkdtemp(join(tmpdir(), "fs-atomic-faults-"));
+-  clearFaults();
+-  Object.assign(faults, { renameCalls: 0, folderOpens: 0, temps: [] });
+-});
+-afterEach(async () => {
+-  clearFaults();
+-  await fsPromises.rm(folder, { recursive: true, force: true });
+-});
+-
+-describe.each(forms)("%s and a locked target", (_name, write) => {
+-  it.each(["EPERM", "EACCES", "EBUSY"])("tries the rename again after %s", async (code) => {
+-    faults.rename = { left: 2, error: coded(code) };
+-    const path = join(folder, "data.txt");
+-    await write(path, "data", { renameRetryMs: 1000 });
+-    expect(faults.renameCalls).toBe(3);
+-    expect(await fsPromises.readFile(path, "utf8")).toBe("data");
+-    expect(await fsPromises.readdir(folder)).toEqual(["data.txt"]);
+-  });
+-
+-  it("stops after renameRetryMs, throws the error, and removes the temporary file", async () => {
+-    faults.rename = { left: 1000, error: coded("EBUSY") };
+-    const started = Date.now();
+-    await expect(write(join(folder, "data.txt"), "data", { renameRetryMs: 50 })).rejects.toMatchObject({ code: "EBUSY" });
+-    expect(Date.now() - started).toBeLessThan(1000);
+-    expect(faults.renameCalls).toBeGreaterThan(1);
+-    expect(await fsPromises.readdir(folder)).toEqual([]);
+-  });
+-
+-  it("does not try again after another error, or after an error without a code", async () => {
+-    faults.rename = { left: 1, error: coded("EXDEV") };
+-    await expect(write(join(folder, "data.txt"), "data", { renameRetryMs: 1000 })).rejects.toMatchObject({ code: "EXDEV" });
+-    expect(faults.renameCalls).toBe(1);
+-    faults.rename = { left: 1, error: () => new Error("no code") };
+-    await expect(write(join(folder, "data.txt"), "data", { renameRetryMs: 1000 })).rejects.toThrow("no code");
+-    expect(faults.renameCalls).toBe(2);
+-    expect(await fsPromises.readdir(folder)).toEqual([]);
+-  });
+-
+-  it("tries again for 2000 ms by default on Windows, and for 0 ms on other platforms", async () => {
+-    const path = join(folder, "data.txt");
+-    faults.rename = { left: 2, error: coded("EPERM") };
+-    await onPlatform("win32", () => write(path, "windows"));
+-    expect(await fsPromises.readFile(path, "utf8")).toBe("windows");
+-    faults.rename = { left: 1, error: coded("EPERM") };
+-    await expect(onPlatform("linux", () => write(path, "linux"))).rejects.toMatchObject({ code: "EPERM" });
+-    expect(await fsPromises.readFile(path, "utf8")).toBe("windows");
+-  });
+-});
+-
+-describe.each(forms)("%s and the flush of the folder", (_name, write) => {
+-  it("flushes the folder on Linux, and not on Windows", async () => {
+-    await onPlatform("linux", () => write(join(folder, "a.txt"), "a"));
+-    expect(faults.folderOpens).toBe(1);
+-    await onPlatform("win32", () => write(join(folder, "b.txt"), "b"));
+-    expect(faults.folderOpens).toBe(1);
+-    // With fsync false, no platform flushes the folder
+-    await onPlatform("linux", () => write(join(folder, "c.txt"), "c", { fsync: false }));
+-    expect(faults.folderOpens).toBe(1);
+-    expect(await fsPromises.readFile(join(folder, "b.txt"), "utf8")).toBe("b");
+-  });
+-
+-  it("ignores a file system that cannot flush a folder", async () => {
+-    faults.folderOpen = { left: 1, error: coded("EINVAL") };
+-    await onPlatform("linux", () => write(join(folder, "data.txt"), "data"));
+-    expect(faults.folderOpens).toBe(1);
+-    expect(await fsPromises.readFile(join(folder, "data.txt"), "utf8")).toBe("data");
+-  });
+-
+-  it("throws another error of the flush, after the file is in place", async () => {
+-    faults.folderOpen = { left: 1, error: coded("EIO") };
+-    await expect(onPlatform("linux", () => write(join(folder, "data.txt"), "data"))).rejects.toMatchObject({ code: "EIO" });
+-    expect(await fsPromises.readFile(join(folder, "data.txt"), "utf8")).toBe("data");
+-  });
+-});
+-
+-describe.each(forms)("%s and other faults", (_name, write) => {
+-  it("throws an error of realpath other than a missing file", async () => {
+-    faults.realpath = { left: 1, error: coded("EACCES") };
+-    await expect(write(join(folder, "data.txt"), "data")).rejects.toMatchObject({ code: "EACCES" });
+-    expect(await fsPromises.readdir(folder)).toEqual([]);
+-  });
+-
+-  it("throws an error of stat other than a missing file", async () => {
+-    await fsPromises.writeFile(join(folder, "data.txt"), "old");
+-    faults.stat = { left: 1, error: coded("EACCES") };
+-    await expect(write(join(folder, "data.txt"), "data")).rejects.toMatchObject({ code: "EACCES" });
+-    expect(await fsPromises.readFile(join(folder, "data.txt"), "utf8")).toBe("old");
+-  });
+-
+-  it("clears the read-only flag when the removal of the temporary file gives EPERM", async () => {
+-    faults.rename = { left: 1, error: coded("EXDEV") };
+-    faults.unlink = { left: 1, error: coded("EPERM") };
+-    await expect(write(join(folder, "data.txt"), "data", { renameRetryMs: 0 })).rejects.toMatchObject({ code: "EXDEV" });
+-    expect(await fsPromises.readdir(folder)).toEqual([]);
+-  });
+-
+-  it("throws the error of the write when the temporary file cannot be removed", async () => {
+-    faults.rename = { left: 1, error: coded("EXDEV") };
+-    faults.unlink = { left: 2, error: coded("EPERM") };
+-    await expect(write(join(folder, "data.txt"), "data", { renameRetryMs: 0 })).rejects.toMatchObject({ code: "EXDEV" });
+-    faults.rename = { left: 1, error: coded("EXDEV") };
+-    faults.unlink = { left: 1, error: coded("EBUSY") };
+-    await expect(write(join(folder, "data.txt"), "data", { renameRetryMs: 0 })).rejects.toMatchObject({ code: "EXDEV" });
+-    // The two temporary files stay: the function does not hide the error of the write
+-    expect((await fsPromises.readdir(folder)).filter((name) => name.endsWith(".tmp"))).toHaveLength(2);
+-  });
+-});
+-
+-describe.each(forms)("%s and the temporary file", (_name, write) => {
+-  it("names the temporary file .<name>.<16 hex digits>.tmp by default, or with tempName", async () => {
+-    const path = join(folder, "settings.json");
+-    await write(path, "{}");
+-    await write(path, "{}", { tempName: (target) => `${target.length}.part` });
+-    const real = await fsPromises.realpath(folder);
+-    expect(faults.temps.map(({ path: temp }) => temp)).toEqual([
+-      expect.stringMatching(/[\\/]\.settings\.json\.[0-9a-f]{16}\.tmp$/),
+-      join(real, `${join(real, "settings.json").length}.part`),
+-    ]);
+-  });
+-
+-  it("keeps 32 characters of a long name in the default name", async () => {
+-    const name = `${"n".repeat(40)}.txt`;
+-    await write(join(folder, name), "x");
+-    expect(faults.temps[0]!.path).toMatch(new RegExp(`[\\\\/]\\.${"n".repeat(32)}\\.[0-9a-f]{16}\\.tmp$`));
+-  });
+-
+-  it.skipIf(IS_WINDOWS)("makes the temporary file of a 0o600 target with 0o600, before the data", async () => {
+-    const path = join(folder, ".env");
+-    await fsPromises.writeFile(path, "TOKEN=old\n");
+-    await fsPromises.chmod(path, 0o600);
+-    await write(path, "TOKEN=new\n");
+-    expect(faults.temps.map(({ mode }) => mode)).toEqual([0o600]);
+-    expect((await fsPromises.stat(path)).mode & 0o777).toBe(0o600);
+-  });
+-
+-  it.skipIf(IS_WINDOWS)("makes the temporary file 0o600 for each final mode that hides the data, and sets the final mode", async () => {
+-    const path = join(folder, "key.pem");
+-    await write(path, "a", { mode: 0o400 });
+-    expect((await fsPromises.stat(path)).mode & 0o777).toBe(0o400);
+-    await write(path, "b", { mode: 0o700 });
+-    expect((await fsPromises.stat(path)).mode & 0o777).toBe(0o700);
+-    // A mode that lets the group read starts with that mode
+-    await write(path, "c", { mode: 0o640 });
+-    expect((await fsPromises.stat(path)).mode & 0o777).toBe(0o640);
+-    expect(faults.temps.map(({ mode }) => mode)).toEqual([0o600, 0o600, 0o640]);
+-    expect(await fsPromises.readFile(path, "utf8")).toBe("c");
+-  });
+-});
+diff --git a/packages/client-fs/src/files/atomic.home.test.ts b/packages/client-fs/src/files/atomic.home.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e38e3edca41b76f2208c37536452515c79a5cec
+--- /dev/null
++++ b/packages/client-fs/src/files/atomic.home.test.ts
+@@ -0,0 +1,14 @@
++/**
++ * The atomic write has one home, the entry `./atomic` of `@mark1russell7/files`. Its tests are there, with the faults.
++ * This test fails when this package gets a copy of its own again.
++ */
++import { describe, expect, it } from "vitest";
++import * as home from "@mark1russell7/files/atomic";
++import * as files from "./index.js";
++
++describe("the atomic write of ./files", () => {
++  it("is the function of the home, and not a copy", () => {
++    expect(files.writeFileAtomic).toBe(home.writeFileAtomic);
++    expect(files.writeFileAtomicSync).toBe(home.writeFileAtomicSync);
++  });
++});
+diff --git a/packages/client-fs/src/files/atomic.test.ts b/packages/client-fs/src/files/atomic.test.ts
+deleted file mode 100644
+index b03c6b50359d6d8a509d1e91aba9c2e57d8ff65f..0000000000000000000000000000000000000000
+--- a/packages/client-fs/src/files/atomic.test.ts
++++ /dev/null
+@@ -1,189 +0,0 @@
+-/**
+- * writeFileAtomic and writeFileAtomicSync (roadmap O51 and O52): the content, the cleanup after a
+- * failure, no partial file for a reader, the permissions and the option tempName.
+- */
+-
+-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile, lstat } from "node:fs/promises";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { writeFileAtomic, writeFileAtomicSync, type WriteFileAtomicOptions } from "./atomic.js";
+-
+-const IS_WINDOWS = process.platform === "win32";
+-
+-type Write = (path: string, data: string | Uint8Array, options?: WriteFileAtomicOptions) => Promise<void>;
+-
+-/** The two forms. The sync form runs in a promise, so a throw is a rejection. */
+-const forms: [string, Write][] = [
+-  ["writeFileAtomic", writeFileAtomic],
+-  ["writeFileAtomicSync", (path, data, options) => Promise.resolve().then(() => writeFileAtomicSync(path, data, options))],
+-];
+-
+-let folder: string;
+-beforeEach(async () => {
+-  folder = await mkdtemp(join(tmpdir(), "fs-atomic-"));
+-});
+-afterEach(async () => {
+-  await rm(folder, { recursive: true, force: true });
+-});
+-
+-describe("writeFileAtomic with a stream", () => {
+-  it("writes each chunk, and a stream that fails keeps the old file", async () => {
+-    const path = join(folder, "data.txt");
+-    const chunksOf = async function* (fails: boolean): AsyncIterable<Uint8Array> {
+-      yield Buffer.from("one ");
+-      if (fails) throw new Error("the stream stopped");
+-      yield Buffer.from("two");
+-    };
+-    await writeFileAtomic(path, chunksOf(false));
+-    await expect(writeFileAtomic(path, chunksOf(true))).rejects.toThrow("the stream stopped");
+-    expect([await readFile(path, "utf8"), await readdir(folder)]).toEqual(["one two", ["data.txt"]]);
+-  });
+-});
+-
+-describe.each(forms)("%s", (_name, write) => {
+-  it("writes a new file, replaces a file, and takes bytes", async () => {
+-    const path = join(folder, "data.txt");
+-    await write(path, "first");
+-    expect(await readFile(path, "utf8")).toBe("first");
+-    await write(path, "second ünïcode");
+-    expect(await readFile(path, "utf8")).toBe("second ünïcode");
+-    await write(path, Buffer.from([0, 1, 2, 255]));
+-    expect([...(await readFile(path))]).toEqual([0, 1, 2, 255]);
+-    await write(path, "6869", { encoding: "hex", fsync: false });
+-    expect(await readFile(path, "utf8")).toBe("hi");
+-    expect(await readdir(folder)).toEqual(["data.txt"]);
+-  });
+-
+-  it("removes the temporary file when the write fails, and keeps the old file", async () => {
+-    const path = join(folder, "data.txt");
+-    await writeFile(path, "old");
+-    // A value that is not a string or bytes fails after the temporary file exists
+-    await expect(write(path, 42 as unknown as string)).rejects.toThrow();
+-    expect(await readdir(folder)).toEqual(["data.txt"]);
+-    expect(await readFile(path, "utf8")).toBe("old");
+-  });
+-
+-  it("removes the temporary file when the rename fails", async () => {
+-    // A folder at the path of the target: the rename of a file over it fails
+-    const path = join(folder, "target");
+-    await mkdir(path);
+-    await expect(write(path, "data", { renameRetryMs: 0 })).rejects.toThrow();
+-    expect(await readdir(folder)).toEqual(["target"]);
+-  });
+-
+-  it("fails without a temporary file when the folder does not exist", async () => {
+-    await expect(write(join(folder, "missing", "data.txt"), "data")).rejects.toMatchObject({ code: "ENOENT" });
+-    expect(await readdir(folder)).toEqual([]);
+-  });
+-
+-  it.skipIf(IS_WINDOWS)("keeps the permissions of the target, and sets the permissions of options.mode", async () => {
+-    const path = join(folder, "secret.env");
+-    await writeFile(path, "A=1\n");
+-    await chmod(path, 0o640);
+-    await write(path, "A=2\n");
+-    expect((await stat(path)).mode & 0o777).toBe(0o640);
+-    await write(path, "A=3\n", { mode: 0o600 });
+-    expect((await stat(path)).mode & 0o777).toBe(0o600);
+-    // A target that the owner can only read stays so, and the write still replaces it
+-    await chmod(path, 0o400);
+-    await write(path, "A=4\n");
+-    expect((await stat(path)).mode & 0o777).toBe(0o400);
+-    expect(await readFile(path, "utf8")).toBe("A=4\n");
+-    // The umask does not change the mode of a new file with options.mode
+-    await write(join(folder, "open.txt"), "x", { mode: 0o666 });
+-    expect((await stat(join(folder, "open.txt"))).mode & 0o777).toBe(0o666);
+-  });
+-
+-  it("keeps a writable target writable on each platform", async () => {
+-    const path = join(folder, "data.txt");
+-    await writeFile(path, "old");
+-    const before = (await stat(path)).mode;
+-    await write(path, "new");
+-    expect((await stat(path)).mode).toBe(before);
+-  });
+-
+-  it.skipIf(IS_WINDOWS)("writes through a symlink, and the link stays a link", async () => {
+-    const real = join(folder, "real.txt");
+-    const link = join(folder, "link.txt");
+-    await writeFile(real, "old");
+-    await symlink(real, link);
+-    await write(link, "new");
+-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+-    expect(await readFile(real, "utf8")).toBe("new");
+-  });
+-
+-  it("gives tempName the absolute target, and uses its name for the temporary file", async () => {
+-    const path = join(folder, "data.txt");
+-    const targets: string[] = [];
+-    await write(path, "data", { tempName: (target) => (targets.push(target), "data.txt.next") });
+-    // A target that exists gives its real path
+-    await write(path, "data", { tempName: (target) => (targets.push(target), "data.txt.next") });
+-    expect(targets).toEqual([path, join(await realpath(folder), "data.txt")]);
+-    expect(await readFile(path, "utf8")).toBe("data");
+-    expect(await readdir(folder)).toEqual(["data.txt"]);
+-    // A file at the name of the temporary file stops the write: the temporary file must be new
+-    await writeFile(join(folder, "taken.tmp"), "other");
+-    await expect(write(path, "new", { tempName: () => "taken.tmp" })).rejects.toMatchObject({ code: "EEXIST" });
+-    expect(await readFile(path, "utf8")).toBe("data");
+-    expect(await readFile(join(folder, "taken.tmp"), "utf8")).toBe("other");
+-  });
+-
+-  it.each(["a/b.tmp", "a\\b.tmp", "../up.tmp", "", ".", "..", "data.txt", 42])(
+-    "refuses the temporary name %j and writes nothing",
+-    async (name) => {
+-      const path = join(folder, "data.txt");
+-      await writeFile(path, "old");
+-      const error = await write(path, "new", { tempName: () => name as string }).catch((caught: unknown) => caught);
+-      expect(error).toBeInstanceOf(TypeError);
+-      expect(error).toMatchObject({ code: "ERR_INVALID_ARG_VALUE" });
+-      expect((error as Error).message).toBe(
+-        `The option tempName gave ${JSON.stringify(name)}. Give the name of a new file in the folder of the target, without "/" or "\\".`,
+-      );
+-      expect(await readdir(folder)).toEqual(["data.txt"]);
+-      expect(await readFile(path, "utf8")).toBe("old");
+-    },
+-  );
+-});
+-
+-describe("writeFileAtomic and parallel readers", () => {
+-  it("never shows a part of a file to a reader: each read is one whole version", { timeout: 30_000 }, async () => {
+-    const path = join(folder, "big.txt");
+-    const size = 256 * 1024;
+-    const versions = ["a", "b", "c"].map((letter) => letter.repeat(size));
+-    await writeFile(path, "o".repeat(size));
+-    let writing = true;
+-    const seen = new Set<string>();
+-    const reader = (async () => {
+-      while (writing) {
+-        let text: string;
+-        try {
+-          text = await readFile(path, "utf8");
+-        } catch (error) {
+-          // Windows can refuse an open for a short time during the rename. A refusal is not a partial file.
+-          if (IS_WINDOWS && ["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+-          throw error;
+-        }
+-        expect(text.length).toBe(size);
+-        expect(text).toBe(text[0]!.repeat(size));
+-        seen.add(text[0]!);
+-        // On Windows, an open handle of the target blocks a rename over it. A reader that never stops leaves no time for the rename.
+-        if (IS_WINDOWS) await new Promise((resolve) => setTimeout(resolve, 10));
+-      }
+-    })();
+-    const writes: Promise<void>[] = [];
+-    for (let round = 0; round < 4; round++) {
+-      for (const version of versions) writes.push(writeFileAtomic(path, version, { fsync: false, renameRetryMs: 15_000 }));
+-    }
+-    try {
+-      await Promise.all(writes);
+-    } finally {
+-      writing = false;
+-      await reader;
+-    }
+-    const final = await readFile(path, "utf8");
+-    expect(versions).toContain(final);
+-    expect(seen.size).toBeGreaterThan(0);
+-    expect(await readdir(folder)).toEqual(["big.txt"]);
+-  });
+-});
+diff --git a/packages/client-fs/src/files/atomic.ts b/packages/client-fs/src/files/atomic.ts
+deleted file mode 100644
+index 8ef11e36ee177ae02a342973af9986b51e3f5c99..0000000000000000000000000000000000000000
+--- a/packages/client-fs/src/files/atomic.ts
++++ /dev/null
+@@ -1,328 +0,0 @@
+-/**
+- * The atomic write of a file (roadmap O51 and O52).
+- *
+- * `writeFileAtomic()` writes the data to a new temporary file in the folder of the target. Then it
+- * renames the temporary file over the target. Thus a reader sees the old file or the whole new
+- * file, also after a crash. `writeFileAtomicSync()` does the same steps without a promise.
+- */
+-
+-import { randomBytes } from "node:crypto";
+-import {
+-  chmodSync,
+-  closeSync,
+-  fchmodSync,
+-  fsyncSync,
+-  openSync,
+-  realpathSync,
+-  renameSync,
+-  statSync,
+-  unlinkSync,
+-  writeFileSync,
+-} from "node:fs";
+-import { chmod, open, realpath, rename, stat, unlink, type FileHandle } from "node:fs/promises";
+-import { basename, dirname, join, resolve } from "node:path";
+-import { setTimeout as sleep } from "node:timers/promises";
+-import { perform, runAsync, runSync } from "./steps.js";
+-
+-/** The options of `writeFileAtomic()` and `writeFileAtomicSync()`. */
+-export interface WriteFileAtomicOptions {
+-  /** The encoding of a string `data`. The default is `utf8`. */
+-  encoding?: BufferEncoding | undefined;
+-  /**
+-   * The permissions of the file. Without it, the file keeps the permissions of the target. A new
+-   * file gets `0o666` less the umask.
+-   */
+-  mode?: number | undefined;
+-  /** With `false`, the function does not flush the file and its folder to the disk. The default is `true`. */
+-  fsync?: boolean | undefined;
+-  /**
+-   * The time in milliseconds to try a rename again after `EPERM`, `EACCES` or `EBUSY`. The default
+-   * is 2000 on Windows and 0 on the other platforms.
+-   */
+-  renameRetryMs?: number | undefined;
+-  /**
+-   * The function that gives the name of the temporary file. It gets the absolute path of the target,
+-   * after the function follows a symlink.
+-   *
+-   * The temporary file is in the folder of the target, so a name with `/` or `\` is an error. The
+-   * default name is `.<name>.<16 hex digits>.tmp`, where `<name>` is the first 32 characters of the
+-   * name of the target.
+-   */
+-  tempName?: ((target: string) => string) | undefined;
+-}
+-
+-/** On Windows, an antivirus or an indexer that holds the target open gives these errors for a short time. */
+-const LOCKED = new Set(["EPERM", "EACCES", "EBUSY"]);
+-
+-/** A file system that cannot flush a folder gives these errors. The write is complete without the flush. */
+-const NO_FOLDER_SYNC = new Set(["EINVAL", "ENOTSUP", "EISDIR", "EBADF", "EPERM", "EACCES"]);
+-
+-/** The permission bits that let the group and the others read a file. */
+-const OTHERS_READ = 0o044;
+-
+-/** A file that the steps open: a `FileHandle` for the async form, a file descriptor for the sync form. */
+-type Handle = FileHandle | number;
+-
+-/** One operation of the file system that the steps of a write need. */
+-type FileOp =
+-  | { readonly op: "realpath"; readonly path: string }
+-  | { readonly op: "mode"; readonly path: string }
+-  | { readonly op: "create"; readonly path: string; readonly mode: number }
+-  | { readonly op: "openFolder"; readonly path: string }
+-  | { readonly op: "write"; readonly handle: Handle; readonly data: string | Uint8Array | AsyncIterable<Uint8Array>; readonly encoding: BufferEncoding }
+-  | { readonly op: "fchmod"; readonly handle: Handle; readonly mode: number }
+-  | { readonly op: "fsync"; readonly handle: Handle }
+-  | { readonly op: "close"; readonly handle: Handle }
+-  | { readonly op: "rename"; readonly from: string; readonly to: string }
+-  | { readonly op: "unlink"; readonly path: string }
+-  | { readonly op: "chmod"; readonly path: string; readonly mode: number }
+-  | { readonly op: "sleep"; readonly ms: number };
+-
+-/** The steps of a write. Each step yields one operation, and the runner gives back its result. */
+-type Steps<T> = Generator<FileOp, T, unknown>;
+-
+-/** The default of `renameRetryMs` on Windows. A scan of a new file can lock it for a short time. */
+-export const WINDOWS_RENAME_RETRY_MS = 2000;
+-
+-/** True on Windows. The function reads the platform at each call, so a test can change it. */
+-function isWindows(): boolean {
+-  return process.platform === "win32";
+-}
+-
+-/** The code of a Node.js error, or an empty string. */
+-function codeOf(error: unknown): string {
+-  return (error as NodeJS.ErrnoException | undefined)?.code ?? "";
+-}
+-
+-/** True for the error of a path that does not exist. */
+-function isMissing(error: unknown): boolean {
+-  const code = codeOf(error);
+-  return code === "ENOENT" || code === "ENOTDIR";
+-}
+-
+-/** The absolute path of the file to replace. The function follows a symlink, so the link stays a link. */
+-function* targetOf(path: string): Steps<string> {
+-  const absolute = resolve(path);
+-  try {
+-    return yield* perform<FileOp, string>({ op: "realpath", path: absolute });
+-  } catch (error) {
+-    if (isMissing(error)) return absolute;
+-    throw error;
+-  }
+-}
+-
+-/** The permission bits of the target, or undefined when the target does not exist. */
+-function* modeOf(target: string): Steps<number | undefined> {
+-  try {
+-    return yield* perform<FileOp, number>({ op: "mode", path: target });
+-  } catch (error) {
+-    if (isMissing(error)) return undefined;
+-    throw error;
+-  }
+-}
+-
+-/** The `ERR_INVALID_ARG_VALUE` error of a name of a temporary file that is not in the folder of the target. */
+-function badTempName(name: unknown): TypeError {
+-  const error = new TypeError(
+-    `The option tempName gave ${JSON.stringify(name)}. Give the name of a new file in the folder of the target, without "/" or "\\".`,
+-  );
+-  return Object.assign(error, { code: "ERR_INVALID_ARG_VALUE" });
+-}
+-
+-/**
+- * A new path next to the target. The default name starts with a dot and ends in `.tmp`. Thus a
+- * reader that looks for the extension of the target does not see it. The name keeps 32 characters
+- * of the target, so it does not become too long.
+- */
+-function tempPathOf(target: string, tempName: WriteFileAtomicOptions["tempName"]): string {
+-  const own = basename(target);
+-  if (!tempName) return join(dirname(target), `.${[...own].slice(0, 32).join("")}.${randomBytes(8).toString("hex")}.tmp`);
+-  const name: unknown = tempName(target);
+-  if (typeof name !== "string" || name === "" || name === "." || name === ".." || name === own || /[\\/]/.test(name)) {
+-    throw badTempName(name);
+-  }
+-  return join(dirname(target), name);
+-}
+-
+-/**
+- * The permissions of the new temporary file. When the final file hides its data from the group and
+- * the others, the temporary file gets `0o600` from the start. Then no other user can read it.
+- */
+-function createModeOf(mode: number | undefined): number {
+-  if (mode === undefined) return 0o666;
+-  return (mode & OTHERS_READ) === 0 ? 0o600 : mode;
+-}
+-
+-/**
+- * The rename, tried again with a longer wait each time until `retryMs` is over. A random part of
+- * each wait keeps two writers of one target out of step.
+- */
+-function* renameWithRetry(from: string, to: string, retryMs: number): Steps<void> {
+-  const deadline = Date.now() + retryMs;
+-  for (let step = 10; ; step = Math.min(step * 2, 100)) {
+-    try {
+-      yield { op: "rename", from, to };
+-      return;
+-    } catch (error) {
+-      const delay = Math.round(step * (0.5 + Math.random()));
+-      if (!LOCKED.has(codeOf(error)) || Date.now() + delay > deadline) throw error;
+-      yield { op: "sleep", ms: delay };
+-    }
+-  }
+-}
+-
+-/** The removal of the temporary file after a failure. The original error is more important than an error here. */
+-function* removeTemp(temp: string): Steps<void> {
+-  try {
+-    yield { op: "unlink", path: temp };
+-  } catch (error) {
+-    if (codeOf(error) !== "EPERM") return;
+-    // Windows does not remove a read-only file, so the function clears the flag and tries again
+-    try {
+-      yield { op: "chmod", path: temp, mode: 0o666 };
+-      yield { op: "unlink", path: temp };
+-    } catch {
+-      // The temporary file stays. The error of the write is the error that the caller gets.
+-    }
+-  }
+-}
+-
+-/** The flush of the folder, so that the rename is on the disk. Windows cannot open a folder for it. */
+-function* syncFolder(folder: string): Steps<void> {
+-  if (isWindows()) return;
+-  let handle: Handle | undefined;
+-  try {
+-    handle = yield* perform<FileOp, Handle>({ op: "openFolder", path: folder });
+-    yield { op: "fsync", handle };
+-  } catch (error) {
+-    if (!NO_FOLDER_SYNC.has(codeOf(error))) throw error;
+-  } finally {
+-    if (handle !== undefined) yield { op: "close", handle };
+-  }
+-}
+-
+-/** The steps of `writeFileAtomic()` and `writeFileAtomicSync()`. */
+-function* writeSteps(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions): Steps<void> {
+-  const target = yield* targetOf(path);
+-  const mode = options.mode ?? (yield* modeOf(target));
+-  const flush = options.fsync ?? true;
+-  const temp = tempPathOf(target, options.tempName);
+-  let created = false;
+-  let handle: Handle | undefined;
+-  try {
+-    handle = yield* perform<FileOp, Handle>({ op: "create", path: temp, mode: createModeOf(mode) });
+-    created = true;
+-    yield { op: "write", handle, data, encoding: options.encoding ?? "utf8" };
+-    // The umask changes the mode of the open, and a secret file starts at 0o600, so the function sets the final mode
+-    if (mode !== undefined) yield { op: "fchmod", handle, mode };
+-    if (flush) yield { op: "fsync", handle };
+-    yield { op: "close", handle };
+-    handle = undefined;
+-    yield* renameWithRetry(temp, target, options.renameRetryMs ?? (isWindows() ? WINDOWS_RENAME_RETRY_MS : 0));
+-  } catch (error) {
+-    if (handle !== undefined) {
+-      try {
+-        yield { op: "close", handle };
+-      } catch {
+-        // The error of the write is the error that the caller gets
+-      }
+-    }
+-    if (created) yield* removeTemp(temp);
+-    throw error;
+-  }
+-  if (flush) yield* syncFolder(dirname(target));
+-}
+-
+-/** The async operations of the file system, with `node:fs/promises`. */
+-async function doAsync(op: FileOp): Promise<unknown> {
+-  switch (op.op) {
+-    case "realpath":
+-      return realpath(op.path);
+-    case "mode":
+-      return (await stat(op.path)).mode & 0o7777;
+-    case "create":
+-      return open(op.path, "wx", op.mode);
+-    case "openFolder":
+-      return open(op.path, "r");
+-    case "write":
+-      return (op.handle as FileHandle).writeFile(op.data, { encoding: op.encoding });
+-    case "fchmod":
+-      return (op.handle as FileHandle).chmod(op.mode);
+-    case "fsync":
+-      return (op.handle as FileHandle).sync();
+-    case "close":
+-      return (op.handle as FileHandle).close();
+-    case "rename":
+-      return rename(op.from, op.to);
+-    case "unlink":
+-      return unlink(op.path);
+-    case "chmod":
+-      return chmod(op.path, op.mode);
+-    case "sleep":
+-      return sleep(op.ms);
+-  }
+-}
+-
+-let sleeper: Int32Array | undefined;
+-
+-/** The sync operations of the file system, with `node:fs`. A wait blocks the thread with `Atomics.wait()`. */
+-function doSync(op: FileOp): unknown {
+-  switch (op.op) {
+-    case "realpath":
+-      return realpathSync.native(op.path);
+-    case "mode":
+-      return statSync(op.path).mode & 0o7777;
+-    case "create":
+-      return openSync(op.path, "wx", op.mode);
+-    case "openFolder":
+-      return openSync(op.path, "r");
+-    case "write":
+-      return writeFileSync(op.handle as number, op.data as string | Uint8Array, { encoding: op.encoding });
+-    case "fchmod":
+-      return fchmodSync(op.handle as number, op.mode);
+-    case "fsync":
+-      return fsyncSync(op.handle as number);
+-    case "close":
+-      return closeSync(op.handle as number);
+-    case "rename":
+-      return renameSync(op.from, op.to);
+-    case "unlink":
+-      return unlinkSync(op.path);
+-    case "chmod":
+-      return chmodSync(op.path, op.mode);
+-    case "sleep":
+-      sleeper ??= new Int32Array(new SharedArrayBuffer(4));
+-      return Atomics.wait(sleeper, 0, 0, op.ms);
+-  }
+-}
+-
+-/**
+- * This function writes `data` to `path` in one step for each reader. A reader sees the old file or
+- * the whole new file. It does not see a part of a file at any time.
+- *
+- * - The function writes a new temporary file in the folder of the target and flushes it to the disk.
+- * - Then it renames the temporary file over the target and flushes the folder. Windows gets no flush of the folder.
+- * - On Windows, an open handle of the target blocks the rename. Then the function tries the rename again for `renameRetryMs`.
+- * - The data can be a stream of chunks. The function writes each chunk, and it does not keep them all in memory.
+- * - After a failure, also a failure of the stream, the function removes the temporary file and throws the error.
+- * - The file keeps the permissions of the target, unless `options.mode` is set. It does not keep the owner.
+- * - When the group and the others cannot read the final file, the temporary file gets `0o600` before the write of the data.
+- * - When `path` is a symlink, the function replaces the target of the link.
+- *
+- * Two writes at the same time do not mix: the file gets the data of one of them. The folder must exist.
+- * The name of the temporary file is `.<name>.<16 hex digits>.tmp`, unless `options.tempName` gives a name.
+- */
+-export function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions = {}): Promise<void> {
+-  return runAsync(writeSteps(path, data, options), doAsync);
+-}
+-
+-/**
+- * This function is the sync form of `writeFileAtomic()`. It does the same steps, with the same
+- * options and the same errors.
+- *
+- * - It blocks the thread until the file is in place.
+- * - On Windows, a locked target can block the thread for `renameRetryMs` (2000 by default) while the function tries the rename again.
+- */
+-export function writeFileAtomicSync(path: string, data: string | Uint8Array, options: WriteFileAtomicOptions = {}): void {
+-  runSync(writeSteps(path, data, options), doSync);
+-}
+diff --git a/packages/client-fs/src/files/edit.test.ts b/packages/client-fs/src/files/edit.test.ts
+index 851b55263c0f8ba96c63bc6d3550ce0186a3ab49..f3899dc208c978f3d37931dc9ae532d27fc95cfc 100644
+--- a/packages/client-fs/src/files/edit.test.ts
++++ b/packages/client-fs/src/files/edit.test.ts
+@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { setImmediate as tick } from "node:timers/promises";
+-import { WINDOWS_RENAME_RETRY_MS } from "./atomic.js";
++import { WINDOWS_RENAME_RETRY_MS } from "@mark1russell7/files/atomic";
+ import { editFile } from "./edit.js";
+ 
+ /**
+diff --git a/packages/client-fs/src/files/edit.ts b/packages/client-fs/src/files/edit.ts
+index 839899655eefb331c71ca2efaec32966e9de3cb3..d8db5334aa5a080e8251a6343a399748b8e542d2 100644
+--- a/packages/client-fs/src/files/edit.ts
++++ b/packages/client-fs/src/files/edit.ts
+@@ -5,7 +5,7 @@
+ 
+ import { readFile, realpath } from "node:fs/promises";
+ import { basename, dirname, join, resolve } from "node:path";
+-import { writeFileAtomic, type WriteFileAtomicOptions } from "./atomic.js";
++import { writeFileAtomic, type WriteFileAtomicOptions } from "@mark1russell7/files/atomic";
+ import { KeyedLock } from "./lock.js";
+ 
+ /** The options of `editFile()`. */
+diff --git a/packages/client-fs/src/files/index.ts b/packages/client-fs/src/files/index.ts
+index 0f26b526d15cdcf1d1bf12a5529606c5e65035d1..848abaa083c300153fdf1fe291de22a192391900 100644
+--- a/packages/client-fs/src/files/index.ts
++++ b/packages/client-fs/src/files/index.ts
+@@ -2,13 +2,14 @@
+  * The file helpers of the package (roadmap O51 and O52): the `./files` entry. They are functions,
+  * not procedures, and an import of this entry registers nothing.
+  *
+- * - `writeFileAtomic()` and `writeFileAtomicSync()` write a file in one step for each reader.
++ * - `writeFileAtomic()` and `writeFileAtomicSync()` write a file in one step for each reader. Their home is the entry
++ *   `./atomic` of `@mark1russell7/files`. This entry has no code of its own for them.
+  * - `healNdjsonTail()` and `healNdjsonTailSync()` repair the end of an append-only NDJSON file after a crash.
+  * - `KeyedLock` and `withLock()` let one caller at a time hold a key.
+  * - `editFile()` changes a file, one edit at a time for each path.
+  */
+ 
+-export { writeFileAtomic, writeFileAtomicSync, type WriteFileAtomicOptions } from "./atomic.js";
++export { writeFileAtomic, writeFileAtomicSync, type WriteFileAtomicOptions } from "@mark1russell7/files/atomic";
+ export {
+   healNdjsonTail,
+   healNdjsonTailSync,
+diff --git a/packages/client-fs/src/procedures/fs/write-json.ts b/packages/client-fs/src/procedures/fs/write-json.ts
+index e1f6fe3dfc28f18c0a77789233fea14ccb1453d8..6b0c85dad81a31fe878a247261beacfedcb20125 100644
+--- a/packages/client-fs/src/procedures/fs/write-json.ts
++++ b/packages/client-fs/src/procedures/fs/write-json.ts
+@@ -5,7 +5,7 @@
+  * so a reader sees the old file or the whole new file, never a half-written one.
+  */
+ 
+-import { writeFileAtomic } from "../../files/atomic.js";
++import { writeFileAtomic } from "@mark1russell7/files/atomic";
+ import type { FsWriteJsonInput, FsWriteJsonOutput } from "../../types.js";
+ 
+ /**
+diff --git a/packages/client-fs/test/api/public-api.txt b/packages/client-fs/test/api/public-api.txt
+index 4d44a44ed441c1b24ba1bb0d00ac9ac1583241d4..330dc61b5c60a09b039602bd2a269040101374a7 100644
+--- a/packages/client-fs/test/api/public-api.txt
++++ b/packages/client-fs/test/api/public-api.txt
+@@ -24,7 +24,7 @@ type NdjsonTailResult: dist/files/ndjson-tail.d.ts#NdjsonTailResult
+ OUTSIDE_ROOT: dist/root.d.ts#OUTSIDE_ROOT
+ type RootDecision: dist/confine.d.ts#RootDecision
+ type RootKind: dist/confine.d.ts#RootKind
+-type WriteFileAtomicOptions: dist/files/atomic.d.ts#WriteFileAtomicOptions
++type WriteFileAtomicOptions: @mark1russell7/files/atomic#WriteFileAtomicOptions (external)
+ confineFsProcedures: dist/module.d.ts#confineFsProcedures
+ confineToRoot: dist/module.d.ts#confineToRoot
+ copy: dist/procedures/fs/copy.d.ts#copy
+@@ -54,8 +54,8 @@ rootRulesOf: dist/confine.d.ts#rootRulesOf
+ stat: dist/procedures/fs/stat.d.ts#stat
+ withLock: dist/files/lock.d.ts#withLock
+ write: dist/procedures/fs/write.d.ts#write
+-writeFileAtomic: dist/files/atomic.d.ts#writeFileAtomic
+-writeFileAtomicSync: dist/files/atomic.d.ts#writeFileAtomicSync
++writeFileAtomic: @mark1russell7/files/atomic#writeFileAtomic (external)
++writeFileAtomicSync: @mark1russell7/files/atomic#writeFileAtomicSync (external)
+ 
+ ## ./module (dist/module.d.ts): names
+ 
+@@ -119,13 +119,13 @@ type LockWaitOptions: dist/files/lock.d.ts#LockWaitOptions
+ NDJSON_LINE_TOO_LONG: dist/files/ndjson-tail.d.ts#NDJSON_LINE_TOO_LONG
+ type NdjsonTailAction: dist/files/ndjson-tail.d.ts#NdjsonTailAction
+ type NdjsonTailResult: dist/files/ndjson-tail.d.ts#NdjsonTailResult
+-type WriteFileAtomicOptions: dist/files/atomic.d.ts#WriteFileAtomicOptions
++type WriteFileAtomicOptions: @mark1russell7/files/atomic#WriteFileAtomicOptions (external)
+ editFile: dist/files/edit.d.ts#editFile
+ healNdjsonTail: dist/files/ndjson-tail.d.ts#healNdjsonTail
+ healNdjsonTailSync: dist/files/ndjson-tail.d.ts#healNdjsonTailSync
+ withLock: dist/files/lock.d.ts#withLock
+-writeFileAtomic: dist/files/atomic.d.ts#writeFileAtomic
+-writeFileAtomicSync: dist/files/atomic.d.ts#writeFileAtomicSync
++writeFileAtomic: @mark1russell7/files/atomic#writeFileAtomic (external)
++writeFileAtomicSync: @mark1russell7/files/atomic#writeFileAtomicSync (external)
+ 
+ ## Declarations
+ 
+@@ -157,21 +157,6 @@ export declare function rootHoldOf(procedure: Pick<AnyProcedure, "path" | "metad
+ ### dist/confine.d.ts#rootRulesOf
+ export declare function rootRulesOf(procedure: Pick<AnyProcedure, "path" | "metadata">): FsRootRules | undefined;
+ 
+-### dist/files/atomic.d.ts#WriteFileAtomicOptions
+-export interface WriteFileAtomicOptions {
+-    encoding?: BufferEncoding | undefined;
+-    mode?: number | undefined;
+-    fsync?: boolean | undefined;
+-    renameRetryMs?: number | undefined;
+-    tempName?: ((target: string) => string) | undefined;
+-}
+-
+-### dist/files/atomic.d.ts#writeFileAtomic
+-export declare function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options?: WriteFileAtomicOptions): Promise<void>;
+-
+-### dist/files/atomic.d.ts#writeFileAtomicSync
+-export declare function writeFileAtomicSync(path: string, data: string | Uint8Array, options?: WriteFileAtomicOptions): void;
+-
+ ### dist/files/edit.d.ts#EditFileOptions
+ export interface EditFileOptions extends WriteFileAtomicOptions {
+     initial?: string | undefined;
+diff --git a/packages/client-node/src/fresh-bundle.ts b/packages/client-node/src/fresh-bundle.ts
+index 2c87a503484078183077c0d0e9d56f1f9591ed17..dbaefc984c7a9696221356131ea1a5029724ae5c 100644
+--- a/packages/client-node/src/fresh-bundle.ts
++++ b/packages/client-node/src/fresh-bundle.ts
+@@ -244,6 +244,7 @@ export async function build(spec: FreshBundleSpec): Promise<void> {
+     const id = sha256(JSON.stringify([FORMAT, Object.entries(inputs).sort()])).slice(0, 16);
+     const dir = join(spec.outDir, id);
+     try {
++      // A plain rename: `tmp` is a folder, and an error here tells that the build exists. A second try has no use.
+       renameSync(tmp, dir);
+     } catch (error) {
+       // Another launch made the same build first. Its build is this build.
+diff --git a/packages/client-s3/package.json b/packages/client-s3/package.json
+index a1b28c5b217a321320eeecdeadea7574234cd35b..4d2a5424895af7dd4a3205953714b824264d0522 100644
+--- a/packages/client-s3/package.json
++++ b/packages/client-s3/package.json
+@@ -74,6 +74,7 @@
+   "dependencies": {
+     "@aws-sdk/client-s3": "^3.705.0",
+     "@aws-sdk/s3-request-presigner": "3.1182.0",
++    "@mark1russell7/files": "^0.0.18",
+     "@procedures/client": "workspace:^",
+     "zod": "^4.6.5"
+   },
+diff --git a/packages/client-s3/src/procedures/s3/download.ts b/packages/client-s3/src/procedures/s3/download.ts
+index c6741e09d8781f1126e76646a061e4870a9796d2..0d7e3b68b77ab699e0cb465c2570717ab9a4a8c5 100644
+--- a/packages/client-s3/src/procedures/s3/download.ts
++++ b/packages/client-s3/src/procedures/s3/download.ts
+@@ -6,10 +6,11 @@
+ 
+ import { randomUUID } from "node:crypto";
+ import { createWriteStream } from "node:fs";
+-import { rename, rm } from "node:fs/promises";
++import { rm } from "node:fs/promises";
+ import { Transform, type Readable } from "node:stream";
+ import { pipeline } from "node:stream/promises";
+ import { GetObjectCommand } from "@aws-sdk/client-s3";
++import { renameWithRetry } from "@mark1russell7/files/atomic";
+ import { getS3Client } from "../../s3-client.js";
+ import type { S3DownloadInput, S3DownloadOutput } from "../../types.js";
+ 
+@@ -110,7 +111,7 @@ export async function s3Download(input: S3DownloadInput): Promise<S3DownloadOutp
+       } else {
+         await pipeline(source, createWriteStream(partPath));
+       }
+-      await rename(partPath, input.destPath);
++      await renameWithRetry(partPath, input.destPath);
+     } catch (error) {
+       await rm(partPath, { force: true });
+       throw error;
+diff --git a/packages/client-snapshot/src/procedures/snapshot/restore.ts b/packages/client-snapshot/src/procedures/snapshot/restore.ts
+index 366b559761680b76117e0a2fc86c1b46e68497b9..c33cb328f554624f28e967b60a6aa9144f3df5b6 100644
+--- a/packages/client-snapshot/src/procedures/snapshot/restore.ts
++++ b/packages/client-snapshot/src/procedures/snapshot/restore.ts
+@@ -131,6 +131,7 @@ export async function snapshotRestore(
+           }
+           rmSync(destination, { recursive: true, force: true });
+         }
++        // A plain rename: an entry can be a folder, and its destination does not exist here.
+         renameSync(join(staging, entry), destination);
+       }
+     } finally {
+diff --git a/packages/client-sqlite/package.json b/packages/client-sqlite/package.json
+index 2f0f3d4a466a6012188be74724621c99739730d6..d96bdc921e68c69de2ab0b39a6e3986081cd2b3f 100644
+--- a/packages/client-sqlite/package.json
++++ b/packages/client-sqlite/package.json
+@@ -81,6 +81,7 @@
+     "procedures": "./dist/register.js"
+   },
+   "dependencies": {
++    "@mark1russell7/files": "^0.0.18",
+     "@mark1russell7/otel-ts": "^0.16.9",
+     "@mark1russell7/sqlite": "^0.10.8",
+     "@mark1russell7/text": "^0.0.49",
+diff --git a/packages/client-sqlite/src/procedures/db/backup.ts b/packages/client-sqlite/src/procedures/db/backup.ts
+index 4886eb3e3bc0184be51ddcefacf8ecc66c2ef600..dd170d6276542699376133cb894657d71ff53962 100644
+--- a/packages/client-sqlite/src/procedures/db/backup.ts
++++ b/packages/client-sqlite/src/procedures/db/backup.ts
+@@ -11,8 +11,9 @@
+  */
+ 
+ import { existsSync } from "node:fs";
+-import { rename, stat, unlink } from "node:fs/promises";
++import { stat, unlink } from "node:fs/promises";
+ import { resolve } from "node:path";
++import { renameWithRetry } from "@mark1russell7/files/atomic";
+ import type { DbBackupInput, DbBackupOutput } from "../../types.js";
+ import { databasePath, withDatabase } from "./shared.js";
+ 
+@@ -47,7 +48,7 @@ export async function dbBackup(input: DbBackupInput): Promise<DbBackupOutput> {
+     const integrity = await withDatabase(temporary, check, (db, sqlite) => sqlite.checkIntegrity(db));
+     if (!integrity.ok) throw new Error(`sqlite.backup: the copy is not valid: ${integrity.problems.join("; ")}`);
+     if (existsSync(target)) throw targetExists(target);
+-    await rename(temporary, target);
++    await renameWithRetry(temporary, target);
+   } catch (error) {
+     await unlink(temporary).catch(() => undefined);
+     throw error;
+diff --git a/packages/client-store/package.json b/packages/client-store/package.json
+index d8fe21b5e40f1c4cb02eedc163a8499106211ee3..78ca6c3c45ff1f5059f4af604c843b2b8c111985 100644
+--- a/packages/client-store/package.json
++++ b/packages/client-store/package.json
+@@ -91,6 +91,7 @@
+     ]
+   },
+   "dependencies": {
++    "@mark1russell7/files": "^0.0.18",
+     "@mark1russell7/service": "^0.15.1",
+     "@procedures/client": "workspace:^",
+     "@procedures/collections": "workspace:^",
+diff --git a/packages/client-store/src/program-store/file.ts b/packages/client-store/src/program-store/file.ts
+index 2e6dff0ea54ddb6430a8ec67dcc4b1abb0b245e7..b180efcf865ff295bd48036609199ca3ce8103af 100644
+--- a/packages/client-store/src/program-store/file.ts
++++ b/packages/client-store/src/program-store/file.ts
+@@ -12,8 +12,9 @@
+  * older release has no counter: the highest version of its records starts the count.
+  */
+ 
+-import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
++import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+ import { dirname } from "node:path";
++import { writeFileAtomic } from "@mark1russell7/files/atomic";
+ import {
+   byKey,
+   checkProgramVersion,
+@@ -150,14 +151,7 @@ export class FileProgramStore implements ProgramStore {
+ 
+   private async write(file: ProgramFile): Promise<void> {
+     await mkdir(dirname(this.path), { recursive: true });
+-    const temporary = `${this.path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+-    try {
+-      await writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+-      await retryOnContention(() => rename(temporary, this.path));
+-    } catch (error) {
+-      await rm(temporary, { force: true });
+-      throw error;
+-    }
++    await writeFileAtomic(this.path, `${JSON.stringify(file, null, 2)}\n`);
+   }
+ 
+   /**
+diff --git a/packages/client-store/src/storage/file-queue.ts b/packages/client-store/src/storage/file-queue.ts
+index 3d98831295e4df704be5c28bee5397f8cbcfcb9b..ef85edad532f9db0d235ece0a2b9ce847b4c0866 100644
+--- a/packages/client-store/src/storage/file-queue.ts
++++ b/packages/client-store/src/storage/file-queue.ts
+@@ -12,8 +12,9 @@
+  * - One storage uses one file. Two processes must not use the same file.
+  */
+ 
+-import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
++import { appendFile, mkdir, readFile } from "node:fs/promises";
+ import { dirname } from "node:path";
++import { writeFileAtomic } from "@mark1russell7/files/atomic";
+ import { retryOnContention } from "../program-store/file.js";
+ import { isQueuedOperation, type QueuedOperation, type QueueStore } from "./queue.js";
+ 
+@@ -90,14 +91,8 @@ export class FileQueueStore implements QueueStore {
+   /** Write the file through a temporary file and a rename. */
+   private async write(operations: QueuedOperation[]): Promise<void> {
+     await mkdir(dirname(this.path), { recursive: true });
+-    const temporary = `${this.path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+-    try {
+-      await writeFile(temporary, operations.map((operation) => `${JSON.stringify(operation)}\n`).join(""), "utf8");
+-      await retryOnContention(() => rename(temporary, this.path));
+-    } catch (error) {
+-      await rm(temporary, { force: true });
+-      throw error;
+-    }
++    // An append does not wait for the disk, so a replace does not wait for it either.
++    await writeFileAtomic(this.path, operations.map((operation) => `${JSON.stringify(operation)}\n`).join(""), { fsync: false });
+   }
+ 
+   private serial<R>(run: () => Promise<R>): Promise<R> {
+diff --git a/packages/geo/package.json b/packages/geo/package.json
+index e04fd83e2ae2338516732572abad713d5c70f63d..76049694ebb05027d74fbb51d0a74bd145e63ced 100644
+--- a/packages/geo/package.json
++++ b/packages/geo/package.json
+@@ -80,6 +80,7 @@
+     "test:watch": "vitest"
+   },
+   "dependencies": {
++    "@mark1russell7/files": "^0.0.18",
+     "@mark1russell7/geo": "^0.5.32",
+     "@mark1russell7/optional": "^1.10.1",
+     "@mark1russell7/rigor-statistics": "^0.2.19",
+diff --git a/packages/geo/src/tiles.ts b/packages/geo/src/tiles.ts
+index 479c48958be05f94f601fcd91a87c4a60f87c3ee..7edee011bee6335d9411970aafea744e51bfc5b3 100644
+--- a/packages/geo/src/tiles.ts
++++ b/packages/geo/src/tiles.ts
+@@ -8,8 +8,9 @@
+  * shown one time works without the network.
+  */
+ 
+-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
++import { mkdir, readFile } from "node:fs/promises";
+ import { dirname, join } from "node:path";
++import { writeFileAtomic } from "@mark1russell7/files/atomic";
+ 
+ /** A tile of a slippy map: the zoom level, the column and the row. */
+ export interface Tile {
+@@ -62,8 +63,6 @@ export function tileUrl(template: string, tile: Tile): string {
+   return template.replace("{z}", () => String(tile.z)).replace("{x}", () => String(tile.x)).replace("{y}", () => String(tile.y));
+ }
+ 
+-let written = 0;
+-
+ /**
+  * This function gives the bytes of a tile. It reads the kept file when there is one. Otherwise it
+  * gets the tile from the server, keeps it, and gives it.
+@@ -97,9 +96,7 @@ export async function cachedTile(tile: Tile, options: CachedTileOptions): Promis
+   const maxBytes = options.maxBytes ?? 2 * 1024 * 1024;
+   if (bytes.byteLength > maxBytes) throw new Error(`The body for ${url} has ${String(bytes.byteLength)} bytes, more than a tile (${String(maxBytes)})`);
+   await mkdir(dirname(file), { recursive: true });
+-  written += 1;
+-  const temporary = `${file}.${String(process.pid)}-${String(written)}.tmp`;
+-  await writeFile(temporary, bytes);
+-  await rename(temporary, file);
++  // A kept tile can come from the server again, so the write does not wait for the disk.
++  await writeFileAtomic(file, bytes, { fsync: false });
+   return bytes;
+ }
+diff --git a/packages/mark/src/lockfile.ts b/packages/mark/src/lockfile.ts
+index bb06d0db4a4c7289dd3765fe76c1168473e8bcad..b5a11eef9d5cea40b4cca036a6052d765fb3ce99 100644
+--- a/packages/mark/src/lockfile.ts
++++ b/packages/mark/src/lockfile.ts
+@@ -78,6 +78,7 @@ export function getLogPath(): string {
+ export async function rotateLogFile(): Promise<void> {
+   try {
+     fs.mkdirSync(getMarkDir(), { recursive: true });
++    // A plain rename: this moves an old log and writes no file.
+     if (fs.existsSync(LOG_PATH)) fs.renameSync(LOG_PATH, LOG_PREV_PATH);
+   } catch {
+     // Ignore rotation errors
+diff --git a/packages/server/src/procedures/server.start.ts b/packages/server/src/procedures/server.start.ts
+index 4df2cf1982acca3a7dc5c5aab42e64b7bb44e1b9..b42f43c912793f13e142053a3f648fc1814be426 100644
+--- a/packages/server/src/procedures/server.start.ts
++++ b/packages/server/src/procedures/server.start.ts
+@@ -151,6 +151,7 @@ function rotateLog(): void {
+   try {
+     fs.mkdirSync(MARK_DIR, { recursive: true });
+     if (fs.existsSync(LOG_PATH)) {
++      // A plain rename: this moves an old log and writes no file. A log that does not move is not an error.
+       fs.renameSync(LOG_PATH, LOG_PREV_PATH);
+     }
+   } catch {

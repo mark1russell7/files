@@ -1,6 +1,6 @@
 # @mark1russell7/files
 
-Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file modes, file texts in memory and URL paths. The package uses only `node:` modules and has no dependencies.
+Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file modes, file texts in memory, atomic writes and URL paths. The package uses only `node:` modules and has no dependencies.
 
 ```sh
 npm install @mark1russell7/files
@@ -209,6 +209,33 @@ filesMark(["a.json", "b.json"]);   // the same text while no file changes
 - `read` throws the error of `node:fs`, for example for a missing file. The functions block, as `readFileSync` does.
 
 The class writes no telemetry. Give the numbers of `counts` to your own metrics.
+
+## An atomic write of a file
+
+The entry `@mark1russell7/files/atomic` replaces a file in one step. A reader sees the old file or the whole new file. It does not see a part.
+
+```ts
+import { renameWithRetry, writeFileAtomic, writeFileAtomicSync } from "@mark1russell7/files/atomic";
+
+await writeFileAtomic("state.json", text);                  // a temporary file, a flush, then a rename
+await writeFileAtomic("key.pem", secret, { mode: 0o600 });  // no other user can read the temporary file
+await writeFileAtomic("copy.bin", chunks);                  // an async iterable of bytes
+writeFileAtomicSync("state.json", text, { fsync: false });  // no flush: faster, but a power loss can lose the write
+await renameWithRetry("next.log", "old.log");               // the rename alone, with the same retry
+```
+
+- The temporary file is in the folder of the target, so the rename stays in one file system. The folder must exist.
+- On Windows, the rename gives `EPERM`, `EACCES` or `EBUSY` while another program has the target open. The functions try again for 2 seconds.
+- `renameRetryMs` sets this time. The default is 0 on the other platforms.
+- After a failure, for example a full disk, the function removes the temporary file and throws the error. The target keeps its old bytes.
+- One failure comes after the rename: the flush of the folder on Linux and macOS. The function throws its error, and the target has the new bytes.
+- A process that stops in the middle leaves the target whole. Its temporary file `.<name>.<16 hex digits>.tmp` stays in the folder.
+- The new file gets the permissions of the old file, or `mode`. It does not get the owner of the old file.
+- A symbolic link stays a link, and its target gets the new bytes. A link with no target becomes the new file.
+- Two writers of one file do not mix. The file gets the data of the last rename.
+- The sync form blocks the thread, also during the retry.
+
+The functions write no telemetry. The error has the `code` of `node:fs`, for the log of the caller.
 
 ## URL paths
 
