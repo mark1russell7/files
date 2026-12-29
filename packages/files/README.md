@@ -128,6 +128,8 @@ The functions remove a leading `./` and read `\` as `/`. An unclosed `{` or `[` 
 
 By default the wildcards match a name that starts with a dot. With `{ dot: false }`, a wildcard does not match a leading dot, as in `matchesGlob` of `node:path`.
 
+With `{ slash: true }`, the wildcards also match a `/`, and `**` has the same meaning as `*`. The package patterns of pnpm have this rule.
+
 The entry `@mark1russell7/files/glob` has only the glob functions and imports no module. A browser can load it.
 
 ```ts
@@ -135,6 +137,7 @@ import { globBase, isGlob, matchesGlob } from "@mark1russell7/files";
 
 matchesGlob("src/a/b.ts", "src/**/*.{ts,tsx}");          // true
 matchesGlob(".env", "*", { dot: false });                // false
+matchesGlob("@scope/name", "*", { slash: true });       // true
 globBase("packages/*/src/**/*.ts");                      // "packages"
 isGlob("README.md");                                     // false
 ```

@@ -1,5 +1,17 @@
 # @mark1russell7/files
 
+## 0.0.17
+
+### Patch Changes
+
+- ebfd4b3: `globToRegExp` and `matchesGlob` have the new option `slash`. With `true`, the wildcards also match a `/`, as in the package patterns of pnpm: `*` matches `@scope/name`. The default is `false`, so each present pattern gives the same answer.
+
+## 0.0.16
+
+### Patch Changes
+
+- Release the files that the current dependencies build. The shipped files differed from npm at the same version, and no code of the package changed (a dependency or tool update).
+
 ## 0.0.15
 
 ### Patch Changes
