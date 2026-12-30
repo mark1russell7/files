@@ -126,7 +126,7 @@ else console.error(result.error.kind, result.error.message);
 
 The functions remove a leading `./` and read `\` as `/`. An unclosed `{` or `[` is a literal character.
 
-A group has the meaning of its alternatives, also with a `/` or a `**` in one: `{src/,}**/*.ts` is `src/**/*.ts` or `**/*.ts`. Two groups multiply the count of the patterns. A glob that gives more than 4,096 patterns, or patterns with more than 4,096 wildcards, throws a `RangeError`.
+A group has the meaning of its alternatives, also with a `/` or a `**` in one: `{src/,}**/*.ts` is `src/**/*.ts` or `**/*.ts`. Two groups can multiply the count of the patterns. A glob that gives more than 4,096 patterns, or patterns with more than 4,096 wildcards, throws a `RangeError`.
 
 The time of a match grows with the length of the path, and not with a power of it. Thus a pattern with many wildcards cannot stop a server.
 

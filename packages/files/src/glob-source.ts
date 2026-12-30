@@ -71,14 +71,32 @@ function alternativesOf(body: string): string[] {
 }
 
 /**
- * This function tells if a group can stay in the pattern. Each alternative is then a part of a name, and no star comes after the group
- * in its segment. A text between two stars must have a fixed length (`starred`).
+ * This function tells if a group can stay in the pattern. Each alternative is then a part of a name. A text between two stars must have a
+ * fixed length (`starred`), and the time of a match must not multiply with each group. One of these is true:
+ *
+ * - The alternatives have one length, so only one of them can match at a place.
+ * - No star and no group comes after the group in its segment.
+ * - A star comes just after the group, and no star comes before it in its segment (`shortest`).
  */
 function staysInPlace(glob: string, group: Group, slash: boolean): boolean {
+  const { alternatives } = group;
+  if (glob.includes("[") || !alternatives.every((one) => one !== "." && /^[^*?{}/]+$/.test(one))) return false;
+  if (alternatives.every((one) => one.length === alternatives[0]!.length)) return true;
   const rest = glob.slice(group.close + 1);
   const end = slash ? -1 : rest.indexOf("/");
-  const segment = end === -1 ? rest : rest.slice(0, end);
-  return !glob.includes("[") && !/[*{]/.test(segment) && group.alternatives.every((one) => one !== "." && /^[^*?{}/]+$/.test(one));
+  if (!/[*{]/.test(end === -1 ? rest : rest.slice(0, end))) return true;
+  const start = slash ? 0 : glob.lastIndexOf("/", group.open) + 1;
+  return rest.startsWith("*") && !glob.slice(start, group.open).includes("*");
+}
+
+/**
+ * This function leaves out each alternative that starts with another one. Before a star, the shorter one matches the same names. Then only
+ * one alternative can match at a place.
+ */
+function shortest(alternatives: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (const one of [...alternatives].sort()) if (kept.length === 0 || !one.startsWith(kept.at(-1)!)) kept.push(one);
+  return kept;
 }
 
 /** This function gives the first group from `from` that does not stay in the pattern. A `{` in a set is a character of the set. */
@@ -166,7 +184,8 @@ function segmentsOf(glob: string, { dot, slash }: SourceOptions): Segment[] {
     }
     const end = char === "{" ? closes.get(index) : undefined;
     if (end !== undefined) {
-      add(`(?:${alternativesOf(glob.slice(index + 1, end))
+      const all = alternativesOf(glob.slice(index + 1, end));
+      add(`(?:${(glob.charAt(end + 1) === "*" ? shortest(all) : [...new Set(all)])
           .map((one) => Array.from(one, escaped).join(""))
           .join("|")})`);
       index = end;

@@ -69,7 +69,25 @@ describe("the globs on generated patterns", () => {
     );
     expect(counts.yes).toBeGreaterThan(1000);
     expect(counts.grouped).toBeGreaterThan(50);
-  });
+  }, 60_000);
+
+  it("match the names of a group of plain texts, with stars before it and after it", () => {
+    const one = fc.array(fc.oneof({ weight: 2, arbitrary: fc.constantFrom<Pattern[number]>("a", "b", "*", "*", "/") }, { weight: 2, arbitrary: fc.array(fc.constantFrom("a", "b", "ab", "ba", "aab").map((text) => [text]), { minLength: 1, maxLength: 3 }) }), { minLength: 2, maxLength: 6 });
+    let yes = 0;
+    fc.assert(
+      fc.property(one, fc.array(path, { minLength: 8, maxLength: 8 }), fc.boolean(), (parts, paths, dot) => {
+        const all = alternatives(parts);
+        fc.pre(all.every(inOracle));
+        for (const name of paths) {
+          const ours = matchesGlob(name, glob(parts), { dot });
+          expect([glob(parts), name, dot, ours]).toEqual([glob(parts), name, dot, all.some((alternative) => namesMatch(alternative.split("/"), name.split("/"), dot))]);
+          if (ours) yes += 1;
+        }
+      }),
+      { numRuns: 3000, seed: seedOf("groups of plain texts") },
+    );
+    expect(yes).toBeGreaterThan(300);
+  }, 60_000);
 
   it("match what one of the alternatives matches with each option, also for the forms that the plain matcher does not know", () => {
     fc.assert(
@@ -117,13 +135,19 @@ describe("the groups of a glob", () => {
 
   it("have a limit, because each group multiplies the count of the patterns", () => {
     expect(matchesGlob("abababababab*", `${"{a,b}".repeat(11)}*`)).toBe(true);
-    expect(() => globToRegExp("{a,b}".repeat(40))).toThrow(RangeError);
+    expect(() => globToRegExp("{a,bb}".repeat(40))).toThrow(RangeError);
     expect(globToRegExp("{a,b/}".repeat(12)).test("a".repeat(12))).toBe(true);
     expect(() => globToRegExp(`{a,b/,c}${"{a,b/}".repeat(11)}`)).toThrow(/more than 4096 patterns/);
-    expect(globToRegExp("{a,b}*".repeat(9)).test("ab".repeat(5))).toBe(true);
-    expect(() => globToRegExp("{a,b}*".repeat(12))).toThrow(new RangeError("A pattern gives an expression with more than 4096 wildcards."));
-    expect(() => globToRegExp("{a,b}*".repeat(40))).toThrow(/more than 4096 patterns/);
-    // A long list of names is not a product of groups
+    expect(globToRegExp("*{a,bb}".repeat(9)).test("ab".repeat(9) + "b")).toBe(true);
+    expect(() => globToRegExp("*{a,bb}*".repeat(12))).toThrow(new RangeError("A pattern gives an expression with more than 4096 wildcards."));
+    expect(() => globToRegExp("*{a,bb}*".repeat(40))).toThrow(/more than 4096 patterns/);
+  });
+
+  it("have no limit for alternatives of one length and for a long list of names", () => {
+    expect(globToRegExp("{a,b}*".repeat(40)).test("ab".repeat(40))).toBe(true);
+    expect(globToRegExp("{a,b}".repeat(40)).test("ab".repeat(20))).toBe(true);
+    const list = `{${Array.from({ length: 9000 }, (_, index) => `n${index}`).join(",")}}*`;
+    expect(["n8999x", "n8", "m1", "n"].map((name) => matchesGlob(name, list))).toEqual([true, true, false, false]);
     expect(matchesGlob("n8999.ts", `{${Array.from({ length: 9000 }, (_, index) => `n${index}`).join(",")}}.ts`)).toBe(true);
   });
 });
@@ -170,6 +194,9 @@ describe("the time of a match", () => {
       ["**/a/**", "a/".repeat(long) + ".a"],
       ["*{a,aa}*{a,aa}*{a,aa}*c", "a".repeat(long)],
       ["{a,aa}{a,aa}{a,aa}{a,aa}{a,aa}{a,aa}{a,aa}c", "a".repeat(long)],
+      ["{a,aa,ab}*{b,a}*{a,b}*c", "a".repeat(long)],
+      ["{a,a}*{a,a}/".repeat(30) + "c", "aa/".repeat(long)],
+      ["{a,aa}*/".repeat(8) + "c", "aaa/".repeat(long)],
     ];
     for (const [one, name] of cases)
       for (const options of [{ dot: true }, { dot: false }, { slash: true }, { slash: true, dot: false }]) test(globToRegExp(one, options), name);
