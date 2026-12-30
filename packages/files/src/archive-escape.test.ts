@@ -161,7 +161,8 @@ describe("findEscapes", () => {
           if (outside.length > 0) wentOut++;
           if (found.length === 0) expect(outside).toEqual([]);
         }),
-        { numRuns: 4000 },
+        // The seed is fixed, because the test counts the sets of each side
+        { numRuns: 4000, seed: 1 },
       );
       // The random sets must reach the two sides. Windows can refuse to make a link.
       expect(taken).toBeGreaterThan(100);

@@ -269,7 +269,7 @@ describe("on random trees and options", () => {
         expect(findFiles({ root: folder, ...chosen })).toEqual(found);
         expect(findEntries({ root: folder, ...chosen })).toEqual(all);
       }),
-      { numRuns: 300 },
+      { numRuns: 300, seed: 1 },
     );
     expect(withFiles).toBeGreaterThan(50);
   });
@@ -294,7 +294,8 @@ describe("on random trees and options", () => {
           }
         }
       }),
-      { numRuns: 300 },
+      // The seed is fixed, because the test counts the reasons that the random trees reach
+      { numRuns: 300, seed: 1 },
     );
     expect([...reasons].every((reason) => (LEFT_OUT_REASONS as readonly string[]).includes(reason))).toBe(true);
     // The random trees must reach the reasons that need no fault

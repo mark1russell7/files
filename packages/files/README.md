@@ -358,6 +358,7 @@ leftOut; // [{ path: "/work/current", reason: "link", kind: "symlink" }, { path:
 
 - A folder that the walk did not enter is one entry of the list. The paths below it are not in the list.
 - An entry that no include pattern matches is not in the list.
+- With two patterns, one can enter a folder that the other skipped. The folder is then in the list, because the result can miss files of the other pattern.
 - With `onLeftOut`, a folder that is not readable does not end the walk. Without it, the walk throws the error, because nothing else tells the gap.
 - A folder that goes away during the walk has no entries, with the option and without it.
 

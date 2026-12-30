@@ -61,7 +61,7 @@ export interface ArchiveLimits {
 
 /** The options of `readZipEntries`. */
 export interface ArchiveOptions extends ArchiveLimits {
-  /** The value `true` also gives the folder entries: a name with a `/` at the end and no bytes. The default is `false`. */
+  /** The value `true` also gives the folder entries: the kind `directory` and no bytes. The default is `false`. */
   readonly folders?: boolean | undefined;
 }
 
@@ -225,7 +225,7 @@ function findEnd(view: DataView): number {
 
 /**
  * This function reads the entries of the ZIP archive in `bytes`. It gives each entry in the order of the central
- * directory. It gives the entries of folders only with the option `folders`: a name that ends with `/` and has no bytes.
+ * directory. It gives the entries of folders only with the option `folders`: the kind `directory` and no bytes.
  *
  * A name with the UTF-8 flag is read as UTF-8. Another name is read as UTF-8 when its bytes are valid UTF-8, else as code
  * page 437. The time comes from the extended timestamp field when the entry has one. Otherwise the function reads
@@ -386,9 +386,9 @@ function refuseRecord(record: CentralRecord): Failure | null {
   return null;
 }
 
-/** This function tells if the record is a folder: a name that ends with `/` and no bytes. */
+/** This function tells if the record is the entry of a folder: the kind of a folder and no bytes. */
 function isFolder(record: CentralRecord): boolean {
-  return record.name.endsWith("/") && record.size === 0;
+  return record.kind === "directory" && record.size === 0;
 }
 
 /** This function finds the compressed data of a record after its local header. */

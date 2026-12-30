@@ -17,6 +17,7 @@ The archive readers show each entry that other programs extract, or refuse the a
 These results change with no new option:
 
 - The ZIP functions refuse an archive whose central directory has other bytes than its counted records (`bad-record`).
+- `readZipEntries` and `listZipEntries` leave out a folder entry with no `/` at the end of its name, as each other folder entry. Before, it was a file with no bytes.
 - A ZIP name with no UTF-8 flag is UTF-8 when its bytes are valid UTF-8, else code page 437. Before, it was Latin-1.
 - `listTarEntries` gives an entry with the kind `other` for each type that it does not know, and for the label of a volume. Before, it left them out.
 - `listTarEntries` refuses other bytes after one block of zeros (`bad-record`). Before, it stopped there with no error.

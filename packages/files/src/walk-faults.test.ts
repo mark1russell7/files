@@ -80,6 +80,25 @@ describe.each(forms)("%s", (_name, find) => {
     await expect(files()).rejects.toMatchObject({ code });
   });
 
+  it("takes no other error of a folder for a missing folder, for example a path that is too long", async () => {
+    for (const code of ["ENAMETOOLONG", "ELOOP", "EINVAL"]) {
+      faults.set("readdir private", fault(code));
+      const leftOut: string[] = [];
+      expect(await files({ onLeftOut: (one) => leftOut.push(line(one)) })).toEqual(["a.txt", "z/c.txt"]);
+      expect(leftOut).toEqual([`unreadable private ${code}`]);
+      await expect(files()).rejects.toMatchObject({ code });
+    }
+  });
+
+  it("names a refused read also when a different pattern skipped the folder", async () => {
+    faults.set("readdir private", fault("EACCES"));
+    for (const include of [["**/*.txt", "private/*.txt"], ["private/*.txt", "**/*.txt"]]) {
+      const leftOut: string[] = [];
+      expect(await files({ include, skip: ["private"], onLeftOut: (one) => leftOut.push(line(one)) })).toEqual(["a.txt", "z/c.txt"]);
+      expect(leftOut).toEqual(["unreadable private EACCES"]);
+    }
+  });
+
   it("names the root when the system refuses its read", async () => {
     faults.set(`readdir ${basename(root)}`, fault("EACCES"));
     const leftOut: string[] = [];

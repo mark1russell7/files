@@ -248,6 +248,12 @@ describe("readZipEntries", () => {
       const result = listZipEntries(archive);
       return result.ok ? `${result.entries[0]!.kind} ${result.entries[0]!.mode?.toString(8) ?? null}` : result.error.kind;
     };
+    // A folder with no bytes is a folder entry, also with no slash at the end of its name
+    const folder = Buffer.from(writeZip([{ name: "dir", bytes: text("") }]));
+    folder.writeUInt32LE((0o040755 * 0x10000) >>> 0, folder.indexOf("PK\u0001\u0002") + 38);
+    expect(names(folder)).toEqual([]);
+    const shown = readZipEntries(folder, { folders: true });
+    expect(shown.ok && shown.entries.map((entry) => `${entry.name} ${entry.kind}`)).toEqual(["dir directory"]);
     expect(withAttributes("a", 0)).toBe("file null");
     expect(withAttributes("a", 0x20)).toBe("file null");
     expect(withAttributes("a", 0x10)).toBe("directory null");

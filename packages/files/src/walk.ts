@@ -192,6 +192,8 @@ class Findings {
   refused(path: string, kind: EntryKind | null, error: unknown): void {
     const code = codeOf(error);
     if (!this.reports || code === "") throw error;
+    // A refused read is a fault. It replaces the reason of a different pattern, for example a skipped name
+    this.#leftOut.delete(path);
     this.leave(path, "unreadable", kind, code);
   }
 
@@ -258,7 +260,7 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
         entries = yield* readFolder(folder);
       } catch (error) {
         // A folder that went away during the walk has no entries
-        if (NO_ENTRY.has(codeOf(error))) findings.leave(folder, "missing", null);
+        if (["ENOENT", "ENOTDIR"].includes(codeOf(error))) findings.leave(folder, "missing", null);
         else findings.refused(folder, "directory", error);
         return;
       }
@@ -282,11 +284,11 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
 
     // The pattern names its base folder, so the walk enters it: also a link, a skipped name and an ignored folder
     const base = resolve(root, globBase(normalized));
-    let target: Stats | undefined;
     let own: Stats | undefined;
+    let target: Stats | undefined;
     try {
-      target = yield* statOf(base);
       own = yield* lstatOf(base);
+      target = own?.isSymbolicLink() ? yield* statOf(base) : own;
     } catch (error) {
       findings.refused(base, null, error);
       continue;
