@@ -1,5 +1,38 @@
 # @mark1russell7/files
 
+## 0.1.0
+
+### Minor Changes
+
+- 94e6aaf: The ignore rules, the globs and the text cache agree with git and with the disk.
+  
+  - `compileIgnore` reads a rule as git does: one carriage return at the line end, one byte order mark, the spaces at the end, and a set with a range in the wrong order. `isIgnored` compares the bytes of a name in UTF-8, so the field `regex` of a rule now reads the bytes and not the name.
+  - A group of a glob has the meaning of its alternatives, also with a `/` or a `**` in one: `{src/,test/}**/*.ts` finds the files of both folders. A glob with groups that give more than 4,096 patterns, or patterns with more than 4,096 wildcards, throws a `RangeError`.
+  - The time of a match of a glob or of an ignore rule grows with the length of the path. A pattern with many wildcards took a time with a power of the length.
+  - `FileTextCache` gives no old text after two writes of one size in one tick of the clock, and `filesMark` gives no equal mark for them. A file with a change in the last 50 ms is read again, or 2.1 seconds on a file system with whole seconds.
+  - `matchesGlob` keeps the last 100 globs, so a call in a loop does not make the expression again.
+  - `findFiles` and `findEntries` read only the folders that can have a match: `*.json` reads the root only. With more than one include pattern, they read each folder one time.
+- 7827605: The walks tell what they leave out. The option `onLeftOut` of `findFiles`, `findEntries` and `walk` gives each path that the walk left out, with the reason: a skipped folder, an ignored path, a link, another kind, a missing path, or a path that the system does not let the walk read. With the option, a folder that is not readable does not end the walk.
+  
+  These results change with no new option:
+  
+  - `findEntries` enters the folder that a pattern names, as `findFiles` does: a skipped name such as `node_modules/**`, an ignored folder, and a link. A root that is a link has its entries.
+  - `findFiles` gives no files for a pattern below a file, for example `README.md/**`. Before, it threw `ENOTDIR`.
+  - `findFiles` throws the error of a named path that the system does not let it read, as `findEntries` does. Before, it gave no file and no error.
+  - A pattern with a bracket or a brace, for example `app/[slug]/page.tsx`, also gives the file of that name.
+  - A folder that goes away during a walk has no entries. Before, the walk threw `ENOENT`.
+  
+  The archive readers show each entry that other programs extract, or refuse the archive. The new function `findEscapes` of the entry `/archive` decides if a set of entries stays inside a folder, with its links. Each ZIP entry has a `kind`, a `mode` and a `linkTarget`, the option `folders` gives the folder entries, and `writeZipEntries` takes a `kind` and a `mode`.
+  
+  These results change with no new option:
+  
+  - The ZIP functions refuse an archive whose central directory has other bytes than its counted records (`bad-record`).
+  - `readZipEntries` and `listZipEntries` leave out a folder entry with no `/` at the end of its name, as each other folder entry. Before, it was a file with no bytes.
+  - A ZIP name with no UTF-8 flag is UTF-8 when its bytes are valid UTF-8, else code page 437. Before, it was Latin-1.
+  - `listTarEntries` gives an entry with the kind `other` for each type that it does not know, and for the label of a volume. Before, it left them out.
+  - `listTarEntries` refuses other bytes after one block of zeros (`bad-record`). Before, it stopped there with no error.
+  - `listTarEntries` refuses an archive with more header blocks than four for each permitted entry and 1,024 more (`limit`).
+
 ## 0.0.18
 
 ### Patch Changes
