@@ -65,7 +65,7 @@ describe.skipIf(!hasGit)("the ignore rules and git check-ignore on generated rul
           writeFileSync(join(root, `r${index}`, "a", ".gitignore"), inner);
         }
         const paths = cases.flatMap((_, index) => PATHS.map((path) => `r${index}/${path}`));
-        const run = spawnSync("git", ["-c", "core.ignoreCase=false", "check-ignore", "--no-index", "-z", "--stdin"], { cwd: root, env, input: paths.join("\0"), encoding: "utf8", maxBuffer: 1 << 26 });
+        const run = spawnSync("git", ["-c", "core.ignoreCase=false", "-c", "core.precomposeUnicode=false", "check-ignore", "--no-index", "-z", "--stdin"], { cwd: root, env, input: paths.join("\0"), encoding: "utf8", maxBuffer: 1 << 26 });
         expect([run.stderr, [0, 1].includes(run.status ?? -1)]).toEqual(["", true]);
         const byGit = new Set(run.stdout.split("\0"));
         for (const [index, { top, inner }] of cases.entries()) {

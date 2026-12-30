@@ -17,6 +17,8 @@ const LIMIT_MS = 30_000;
 
 const IS_WINDOWS = process.platform === "win32";
 const MODULE = new URL("./atomic.ts", import.meta.url).href;
+/** The option of a child that loads a TypeScript file. Node.js 22 has the types off before 22.18. */
+const TYPES: readonly string[] = process.features.typescript ? [] : ["--experimental-strip-types"];
 
 let folder: string;
 let file: string;
@@ -40,7 +42,7 @@ afterEach(async () => {
 
 /** This function starts a Node.js process with the module `code`. It gives the end of the process: its exit code and its signal. */
 function start(code: string, ...args: string[]): Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }> {
-  const child = spawn(process.execPath, ["--input-type=module", "-e", code, MODULE, file, ...args], { stdio: ["ignore", "ignore", "inherit"], windowsHide: true });
+  const child = spawn(process.execPath, [...TYPES, "--input-type=module", "-e", code, MODULE, file, ...args], { stdio: ["ignore", "ignore", "inherit"], windowsHide: true });
   children.push(child);
   return once(child, "exit").then(([exit, signal]) => ({ code: exit as number | null, signal: signal as NodeJS.Signals | null }));
 }
