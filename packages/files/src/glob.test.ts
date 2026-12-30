@@ -76,6 +76,18 @@ describe("globToRegExp: sets", () => {
   });
 });
 
+describe("matchesGlob", () => {
+  it("gives the answer of each glob and each option, also for more globs than it keeps", () => {
+    for (let turn = 0; turn < 2; turn++)
+      for (let index = 0; index < 250; index++) {
+        expect(matchesGlob(`.a/${index}`, `*/${index}`)).toBe(true);
+        expect(matchesGlob(`.a/${index}`, `*/${index}`, { dot: false })).toBe(false);
+        expect(matchesGlob(`a/b/${index}`, `*/${index}`)).toBe(false);
+        expect(matchesGlob(`a/b/${index}`, `*/${index}`, { slash: true })).toBe(true);
+      }
+  });
+});
+
 describe("the dot option", () => {
   const cases: Array<[string, string]> = [
     ["*", ".env"],

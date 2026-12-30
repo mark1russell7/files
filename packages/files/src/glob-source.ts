@@ -43,6 +43,7 @@ function setEnd(glob: string, open: number): number {
 /** This function gives the index of the `}` of each `{` that has one. */
 function closingBraces(glob: string): Map<number, number> {
   const closes = new Map<number, number>();
+  if (!glob.includes("{")) return closes;
   const open: number[] = [];
   for (let index = 0; index < glob.length; index++) {
     if (glob[index] === "{") open.push(index);
@@ -99,6 +100,7 @@ function nextGroup(glob: string, from: number, slash: boolean): Group | undefine
  * @throws RangeError when the groups give more than `MAX_PATTERNS` patterns.
  */
 function expandGroups(glob: string, slash: boolean): string[] {
+  if (!glob.includes("{")) return [normalize(glob)];
   const done: string[] = [];
   const waiting = [{ pattern: normalize(glob), from: 0 }];
   let made = 0;
@@ -121,8 +123,8 @@ function expandGroups(glob: string, slash: boolean): string[] {
 /** One segment of a pattern: the value `null` is a `**`. Else it has the texts of the segment, with a star between each two of them. */
 type Segment = readonly string[] | null;
 
-/** This function gives the source of the plain characters of `text`. */
-const escaped = (text: string): string => text.replace(/[^]/g, (char) => (SPECIAL.has(char) ? `\\${char}` : char));
+/** This function gives the source of one plain character. */
+const escaped = (char: string): string => (SPECIAL.has(char) ? `\\${char}` : char);
 
 /** This function reads a pattern of `expandGroups` into its segments. With the option `slash`, the pattern is one segment. */
 function segmentsOf(glob: string, { dot, slash }: SourceOptions): Segment[] {
@@ -165,7 +167,9 @@ function segmentsOf(glob: string, { dot, slash }: SourceOptions): Segment[] {
     }
     const end = char === "{" ? closes.get(index) : undefined;
     if (end !== undefined) {
-      add(`(?:${alternativesOf(glob.slice(index + 1, end)).map(escaped).join("|")})`);
+      add(`(?:${alternativesOf(glob.slice(index + 1, end))
+          .map((one) => Array.from(one, escaped).join(""))
+          .join("|")})`);
       index = end;
       continue;
     }

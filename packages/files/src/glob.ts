@@ -49,9 +49,20 @@ export function globToRegExp(glob: string, options: GlobOptions = {}): RegExp {
   return pathExpression(glob, { dot: options.dot ?? true, slash: options.slash ?? false });
 }
 
-/** This function tells if the relative path `path` with `/` matches `glob`. */
+/** The expressions of the last globs of `matchesGlob`, by the options and the glob. A caller tests many paths with the same globs. */
+const matchers = new Map<string, RegExp>();
+const MAX_MATCHERS = 100;
+
+/** This function tells if the relative path `path` with `/` matches `glob`. It throws the error of `globToRegExp`. */
 export function matchesGlob(path: string, glob: string, options: GlobOptions = {}): boolean {
-  return globToRegExp(glob, options).test(path);
+  const key = `${options.dot ?? true} ${options.slash ?? false} ${glob}`;
+  let matcher = matchers.get(key);
+  if (matcher === undefined) {
+    matcher = globToRegExp(glob, options);
+    if (matchers.size >= MAX_MATCHERS) matchers.clear();
+    matchers.set(key, matcher);
+  }
+  return matcher.test(path);
 }
 
 /**
