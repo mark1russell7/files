@@ -128,6 +128,18 @@ describe("crc32", () => {
   });
 });
 
+/** An archive of `zip -X -y` (Info-ZIP 3.0 on Linux): a name with no UTF-8 flag, a program, a symbolic link and a folder. */
+const INFO_ZIP = Buffer.from(
+  "UEsDBAoAAAAAAIMYIlysKpPYAgAAAAIAAAAJAAAAY2Fmw6kudHh0aGlQSwMECgAAAAAAgxgiXB2d+wQKAAAACgAAAAYAAABydW4uc2gjIS9iaW4vc2gKUEsDBAoAAAAAAIMYIlwKuR8pCwAAAAsAAAAEAAAAbGluay9ldGMvcGFzc3dkUEsDBAoAAAAAAIMYIlwAAAAAAAAAAAAAAAAEAAAAZGlyL1BLAQIeAwoAAAAAAIMYIlysKpPYAgAAAAIAAAAJAAAAAAAAAAEAAACkgQAAAABjYWbDqS50eHRQSwECHgMKAAAAAACDGCJcHZ37BAoAAAAKAAAABgAAAAAAAAABAAAA7YEpAAAAcnVuLnNoUEsBAh4DCgAAAAAAgxgiXAq5HykLAAAACwAAAAQAAAAAAAAAAAAAAP+hVwAAAGxpbmtQSwECHgMKAAAAAACDGCJcAAAAAAAAAAAAAAAABAAAAAAAAAAAABAA/UGEAAAAZGlyL1BLBQYAAAAABAAEAM8AAACmAAAAAAA=",
+  "base64",
+);
+
+/** This function gives the names of an archive, or the kind of its error. */
+function names(bytes: Uint8Array): string[] {
+  const result = readZipEntries(bytes);
+  return result.ok ? result.entries.map((entry) => entry.name) : [result.error.kind];
+}
+
 describe("readZipEntries", () => {
   const files = fc.uniqueArray(
     fc.record({
@@ -201,11 +213,79 @@ describe("readZipEntries", () => {
     ]);
   });
 
-  it("reads a name with no UTF-8 flag as Latin-1", () => {
+  it("reads a name with no UTF-8 flag as UTF-8, or as code page 437 when the bytes are not UTF-8", () => {
     const archive = writeZip([{ name: "café", bytes: text("x"), flags: 0 }]);
-    const result = readZipEntries(archive);
-    // The writer gives the UTF-8 bytes of the name, so a Latin-1 read gives two characters for the é.
-    expect(result.ok && result.entries[0]!.name).toBe("cafÃ©");
+    expect(names(archive)).toEqual(["café"]);
+    // One byte of code page 437 for each letter: é, ä, ß and a line of a box
+    const dos = Buffer.from(writeZip([{ name: "1234", bytes: text("x"), flags: 0 }]));
+    for (let at = dos.indexOf("1234"); at >= 0; at = dos.indexOf("1234", at)) dos.set([0x82, 0x84, 0xe1, 0xc4], at);
+    expect(names(dos)).toEqual(["éäß─"]);
+    // The bytes 0x80 to 0xff give 128 different characters
+    const all = Buffer.from(writeZip([{ name: "n".repeat(128), bytes: text("x"), flags: 0 }]));
+    for (let at = all.indexOf("nnn"); at >= 0; at = all.indexOf("nnn", at)) for (let i = 0; i < 128; i++) all[at + i] = 0x80 + i;
+    const read = names(all)[0]!;
+    expect([new Set(read).size, read.length, read[0], read[127]]).toEqual([128, 128, "Ç", "\u00a0"]);
+  });
+
+  it("reads the names, the kinds and the modes that Info-ZIP writes", () => {
+    const result = readZipEntries(INFO_ZIP, { folders: true });
+    expect(result.ok && result.entries.map((entry) => [entry.name, entry.kind, entry.mode, entry.linkTarget])).toEqual([
+      ["café.txt", "file", 0o644, null],
+      ["run.sh", "file", 0o755, null],
+      ["link", "symlink", 0o777, "/etc/passwd"],
+      ["dir/", "directory", 0o775, null],
+    ]);
+    // Without the option, the folder is not in the result
+    expect(names(INFO_ZIP)).toEqual(["café.txt", "run.sh", "link"]);
+    const list = listZipEntries(INFO_ZIP, { folders: true });
+    expect(list.ok && list.entries.map((entry) => [entry.kind, entry.mode])).toEqual([["file", 0o644], ["file", 0o755], ["symlink", 0o777], ["directory", 0o775]]);
+  });
+
+  it("gives the kind of a special file, of a folder of DOS and of an entry with no attributes", () => {
+    const withAttributes = (name: string, external: number): string => {
+      const archive = Buffer.from(writeZip([{ name, bytes: text("x") }]));
+      archive.writeUInt32LE(external >>> 0, archive.indexOf("PK\u0001\u0002") + 38);
+      const result = listZipEntries(archive);
+      return result.ok ? `${result.entries[0]!.kind} ${result.entries[0]!.mode?.toString(8) ?? null}` : result.error.kind;
+    };
+    expect(withAttributes("a", 0)).toBe("file null");
+    expect(withAttributes("a", 0x20)).toBe("file null");
+    expect(withAttributes("a", 0x10)).toBe("directory null");
+    expect(withAttributes("a", 0o020644 * 0x10000)).toBe("other 644");
+    expect(withAttributes("a", 0o010600 * 0x10000)).toBe("other 600");
+    expect(withAttributes("a", 0o104755 * 0x10000)).toBe("file 4755");
+  });
+
+  describe("an archive whose directory does not agree with its records", () => {
+    /** The archive with one more record in the directory than `count` tells. */
+    const files = [{ name: "seen", bytes: text("a") }, { name: "hidden", bytes: text("b") }];
+    const all = [readZipEntries, listZipEntries, (bytes: Uint8Array) => streamZipEntry(bytes, "seen")] as const;
+    const kinds = (bytes: Uint8Array): string[] => all.map((read) => { const result = read(bytes); return result.ok ? "ok" : result.error.kind; });
+
+    it("refuses a count that is smaller than the records", () => {
+      const archive = Buffer.from(writeZip(files));
+      expect(kinds(archive)).toEqual(["ok", "ok", "ok"]);
+      const end = archive.length - 22;
+      archive.writeUInt16LE(1, end + 8);
+      archive.writeUInt16LE(1, end + 10);
+      expect(kinds(archive)).toEqual(["bad-record", "bad-record", "bad-record"]);
+    });
+
+    it("refuses a size of the directory that is smaller than the records", () => {
+      const archive = Buffer.from(writeZip(files));
+      const end = archive.length - 22;
+      archive.writeUInt16LE(1, end + 8);
+      archive.writeUInt16LE(1, end + 10);
+      archive.writeUInt32LE(46 + 4, end + 12);
+      expect(kinds(archive)).toEqual(["bad-record", "bad-record", "bad-record"]);
+    });
+
+    it("refuses a second directory between the directory and the end record", () => {
+      const first = Buffer.from(writeZip([files[0]!]));
+      const end = first.length - 22;
+      const directory = first.subarray(first.readUInt32LE(end + 16), end);
+      expect(kinds(Buffer.concat([first.subarray(0, end), directory, first.subarray(end)]))).toEqual(["bad-record", "bad-record", "bad-record"]);
+    });
   });
 
   it("gives a typed error for each refused archive", () => {
@@ -328,6 +408,38 @@ function bytesOf(value: Collected | string): Uint8Array | string {
 function streamErrorOf(value: Collected | string): string | undefined {
   return typeof value === "object" && "error" in value ? value.error : undefined;
 }
+
+describe("writeZipEntries, with kinds and modes", () => {
+  it("writes the kind and the mode of each entry, and readZipEntries reads them back", () => {
+    const bytes = writeZipEntries([
+      { name: "run.sh", bytes: text("x"), mode: 0o755 },
+      { name: "link", bytes: text("run.sh"), kind: "symlink" },
+      { name: "dir/", bytes: text(""), mode: 0o700 },
+      { name: "plain", bytes: text("x") },
+    ]);
+    const result = readZipEntries(bytes, { folders: true });
+    expect(result.ok && result.entries.map((entry) => [entry.name, entry.kind, entry.mode, entry.linkTarget])).toEqual([
+      ["run.sh", "file", 0o755, null],
+      ["link", "symlink", 0o777, "run.sh"],
+      ["dir/", "directory", 0o700, null],
+      ["plain", "file", null, null],
+    ]);
+  });
+
+  it("writes an entry with no kind and no mode as before: no attributes, also for a name with a slash and bytes", () => {
+    const bytes = Buffer.from(writeZipEntries([{ name: "a/", bytes: text("x") }]));
+    const central = bytes.indexOf("PK\u0001\u0002");
+    expect([bytes.readUInt16LE(central + 4), bytes.readUInt32LE(central + 38)]).toEqual([20, 0]);
+    expect(names(bytes)).toEqual(["a/"]);
+  });
+
+  it("refuses a kind and a mode that it cannot write", () => {
+    expect(() => writeZipEntries([{ name: "a", bytes: text(""), kind: "other" }])).toThrow(RangeError);
+    expect(() => writeZipEntries([{ name: "a", bytes: text(""), kind: "directory" }])).toThrow(RangeError);
+    expect(() => writeZipEntries([{ name: "a/", bytes: text("x"), kind: "directory" }])).toThrow(RangeError);
+    for (const mode of [-1, 0.5, 0o10000]) expect(() => writeZipEntries([{ name: "a", bytes: text(""), mode }])).toThrow(RangeError);
+  });
+});
 
 describe("listZipEntries", () => {
   it("gives the records of the files, without their bytes, in the order of readZipEntries", () => {

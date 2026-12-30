@@ -8,7 +8,11 @@
  * and on the count of entries stop an archive that expands too much (a zip bomb). The reader refuses ZIP64, archives on
  * more than one disk, encrypted entries and the other methods of compression.
  *
- * An entry has a name, its bytes and its time of change. The readers of other archive formats give the same entry.
+ * An entry has a name, a kind, a mode, its bytes and its time of change. The reader does not check the names. For a write
+ * to a folder, `findEscapes` decides if a set of entries stays inside the folder.
+ *
+ * Programs do not agree on each archive. An archive can hide an entry from a reader that another program extracts. The
+ * reader thus refuses an archive with a central directory that does not fill the bytes before the end record.
  *
  * For a large entry, `listZipEntries` gives the records without their bytes. `streamZipEntry` gives the bytes of one
  * entry as chunks, with `node:zlib` and `node:stream`, and keeps only one chunk in memory.
@@ -20,12 +24,25 @@ import { Readable } from "node:stream";
 import { setImmediate as turn } from "node:timers/promises";
 import { createInflateRaw, deflateRawSync, inflateRawSync } from "node:zlib";
 
+export { ESCAPE_REASONS, findEscapes, type ArchiveEscape, type EscapeEntry, type EscapeReason } from "./archive-escape.ts";
 export { DEFAULT_TAR_LIMITS, TAR_ERROR_KINDS, listTarEntries, type TarEntryInfo, type TarEntryKind, type TarError, type TarErrorKind, type TarLimits, type TarListResult } from "./tar.ts";
 
-/** One file of an archive. */
+/**
+ * The kind of an entry of an archive. The kind comes from the Unix type of the entry. Without that type, a `/` at the end
+ * of the name or the folder flag of DOS tells that the entry is a folder. `other` is a device, a FIFO or a socket.
+ */
+export type ArchiveEntryKind = "file" | "directory" | "symlink" | "other";
+
+/** One entry of an archive. */
 export interface ArchiveEntry {
-  /** The path of the file in the archive, with `/` separators. Join it to a folder only after a check with `isInside`. */
+  /** The path in the archive, with `/` separators. Join it to a folder only after a check of the entries with `findEscapes`. */
   readonly name: string;
+  /** The kind. The bytes of a symbolic link are its target: do not write them as a file. */
+  readonly kind: ArchiveEntryKind;
+  /** The permission bits, or `null` when the archive has no Unix mode for the entry. */
+  readonly mode: number | null;
+  /** The target of a symbolic link, as the archive has it. `null` for the other kinds. */
+  readonly linkTarget: string | null;
   /** The uncompressed bytes of the file. */
   readonly bytes: Uint8Array;
   /** The time of the last change of the file, or `null` when the archive has no valid time. */
@@ -42,6 +59,12 @@ export interface ArchiveLimits {
   readonly entries?: number | undefined;
 }
 
+/** The options of `readZipEntries`. */
+export interface ArchiveOptions extends ArchiveLimits {
+  /** The value `true` also gives the folder entries: a name with a `/` at the end and no bytes. The default is `false`. */
+  readonly folders?: boolean | undefined;
+}
+
 /** The default limits: 256 MiB for one entry, 1 GiB for the archive, and 65,535 entries. */
 export const DEFAULT_ARCHIVE_LIMITS: { readonly entryBytes: number; readonly totalBytes: number; readonly entries: number } = Object.freeze({
   entryBytes: 256 * 1024 * 1024,
@@ -54,7 +77,7 @@ export const DEFAULT_ARCHIVE_LIMITS: { readonly entryBytes: number; readonly tot
  *
  * - `not-zip`: the bytes have no end record of a ZIP archive.
  * - `truncated`: a record or the data of an entry goes past the end of the bytes.
- * - `bad-record`: a record has a wrong signature or a wrong field.
+ * - `bad-record`: a record has a wrong signature or a wrong field, or the central directory does not have the size of its records.
  * - `zip64`: the archive uses ZIP64. This reader does not read it.
  * - `multi-disk`: the archive is on more than one disk.
  * - `encrypted`: an entry is encrypted.
@@ -93,6 +116,41 @@ const ZIP64_LOCATOR_SIZE = 20;
 const EXTENDED_TIME_ID = 0x5455;
 const FLAG_ENCRYPTED = 0x0001;
 const FLAG_UTF8 = 0x0800;
+/** The folder flag of DOS in the external attributes. */
+const DOS_FOLDER = 0x10;
+/** The type bits of a Unix mode, and the type of each kind that the writer writes. */
+const TYPE_BITS = 0o170000;
+const UNIX_TYPES = { file: 0o100000, directory: 0o040000, symlink: 0o120000 } as const;
+/** The program version 2.0 on Unix, for an entry with a Unix mode. */
+const MADE_BY_UNIX = (3 << 8) | 20;
+
+/** The characters of code page 437 for the bytes 0x80 to 0xff. The names of DOS programs use it. */
+const CP437 =
+  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const looseUtf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/**
+ * This function gives the text of a name. With the UTF-8 flag, the bytes are UTF-8. Without it, they are UTF-8 when they
+ * are valid UTF-8, because the `zip` program of Linux and macOS writes them so. Other bytes are code page 437.
+ */
+function nameOf(bytes: Uint8Array, flags: number): string {
+  if ((flags & FLAG_UTF8) !== 0) return looseUtf8.decode(bytes);
+  try {
+    return strictUtf8.decode(bytes);
+  } catch {
+    return Array.from(bytes, (byte) => (byte < 0x80 ? String.fromCharCode(byte) : CP437[byte - 0x80])).join("");
+  }
+}
+
+/** This function gives the kind of an entry from its name and its external attributes. */
+function entryKind(name: string, external: number): ArchiveEntryKind {
+  const type = (external >>> 16) & TYPE_BITS;
+  if (type === UNIX_TYPES.symlink) return "symlink";
+  if (type === UNIX_TYPES.directory || name.endsWith("/") || (type === 0 && (external & DOS_FOLDER) !== 0)) return "directory";
+  return type === 0 || type === UNIX_TYPES.file ? "file" : "other";
+}
 
 /** The table of the CRC-32 of the polynomial 0xEDB88320. */
 const CRC_TABLE = (() => {
@@ -166,14 +224,14 @@ function findEnd(view: DataView): number {
 }
 
 /**
- * This function reads the entries of the ZIP archive in `bytes`. It gives each file in the order of the central
- * directory. It does not give the entries of folders: a name that ends with `/` and has no bytes.
+ * This function reads the entries of the ZIP archive in `bytes`. It gives each entry in the order of the central
+ * directory. It gives the entries of folders only with the option `folders`: a name that ends with `/` and has no bytes.
  *
- * A name with the UTF-8 flag is read as UTF-8. Another name is read as Latin-1, not as code page 437. The two are the
- * same for ASCII. The time comes from the extended timestamp field when the entry has one. Otherwise the function reads
+ * A name with the UTF-8 flag is read as UTF-8. Another name is read as UTF-8 when its bytes are valid UTF-8, else as code
+ * page 437. The time comes from the extended timestamp field when the entry has one. Otherwise the function reads
  * the DOS time of the entry as UTC, because a DOS time has no time zone.
  */
-export function readZipEntries(bytes: Uint8Array, limits: ArchiveLimits = {}): ArchiveResult {
+export function readZipEntries(bytes: Uint8Array, limits: ArchiveOptions = {}): ArchiveResult {
   const entryLimit = limits.entryBytes ?? DEFAULT_ARCHIVE_LIMITS.entryBytes;
   const totalLimit = limits.totalBytes ?? DEFAULT_ARCHIVE_LIMITS.totalBytes;
   const directory = readDirectory(bytes, limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries);
@@ -185,8 +243,8 @@ export function readZipEntries(bytes: Uint8Array, limits: ArchiveLimits = {}): A
     const { record } = step;
     const refused = refuseRecord(record);
     if (refused !== null) return refused;
-    if (isFolder(record)) continue;
-    const { name, size, crc } = record;
+    if (isFolder(record) && limits.folders !== true) continue;
+    const { name, size, crc, kind, mode } = record;
     if (size > entryLimit) return fail("limit", `The entry has ${size} bytes, more than the limit of ${entryLimit}.`, name);
     if (total + size > totalLimit) return fail("limit", `The entries have more than the limit of ${totalLimit} bytes.`, name);
     const located = entryData(directory, record);
@@ -208,7 +266,7 @@ export function readZipEntries(bytes: Uint8Array, limits: ArchiveLimits = {}): A
     if (content.byteLength !== size) return fail("size", `The entry has ${content.byteLength} bytes, not its size of ${size} bytes.`, name);
     if (crc32(content) !== crc) return fail("crc", "The CRC-32 of the entry is not the CRC-32 of the central directory.", name);
     total += size;
-    entries.push({ name, bytes: content, modified: record.modified });
+    entries.push({ name, kind, mode, linkTarget: kind === "symlink" ? looseUtf8.decode(content) : null, bytes: content, modified: record.modified });
   }
   return { ok: true, entries };
 }
@@ -229,6 +287,8 @@ interface Directory {
 /** One record of the central directory, before the checks of its method and its size. */
 interface CentralRecord {
   readonly name: string;
+  readonly kind: ArchiveEntryKind;
+  readonly mode: number | null;
   readonly flags: number;
   readonly method: number;
   readonly crc: number;
@@ -259,21 +319,41 @@ function readDirectory(bytes: Uint8Array, countLimit: number): Directory | Failu
   if (disk !== 0 || centralDisk !== 0 || diskCount !== count) return fail("multi-disk", "The archive is on more than one disk.");
   if (count > countLimit) return fail("limit", `The archive has ${count} entries, more than the limit of ${countLimit}.`);
   if (centralOffset + centralSize > end) return fail("truncated", "The central directory goes past the end record.");
+  // Some programs find the directory from its end, and others from its start. The two must find the same records
+  if (centralOffset + centralSize < end) return fail("bad-record", "Other bytes are between the central directory and the end record.");
+  const bad = checkRecords(view, centralOffset, end, count);
+  if (bad !== null) return bad;
   return { ok: true, bytes, view, end, count, start: centralOffset };
+}
+
+/** This function gives the offset after the central record at `at`. */
+function afterRecord(view: DataView, at: number): number {
+  return at + CENTRAL_SIZE + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+}
+
+/**
+ * This function checks that `count` records fill the central directory. Other programs read the records up to the end
+ * of the directory and do not examine the count. Thus a count that is too small hides entries.
+ */
+function checkRecords(view: DataView, start: number, end: number, count: number): Failure | null {
+  let at = start;
+  for (let index = 0; index < count; index++) {
+    if (at + CENTRAL_SIZE > end) return fail("truncated", `The central record ${index} goes past the central directory.`);
+    if (view.getUint32(at, true) !== CENTRAL_SIGNATURE) return fail("bad-record", `The central record ${index} has a wrong signature.`);
+    at = afterRecord(view, at);
+    if (at > end) return fail("truncated", `The central record ${index} goes past the central directory.`);
+  }
+  return at === end ? null : fail("bad-record", `The central directory has more bytes than its ${count} records.`);
 }
 
 /**
  * This generator gives each record of the central directory in its order. After a failed step it gives no more steps.
- * It also refuses a record with a field of ZIP64.
+ * It refuses a record with a field of ZIP64. `readDirectory` checked the place and the signature of each record.
  */
 function* centralRecords(directory: Directory): Generator<{ readonly ok: true; readonly record: CentralRecord } | Failure> {
-  const { bytes, view, end, count } = directory;
-  const decodeUtf8 = new TextDecoder("utf-8", { fatal: false });
-  const decodeLatin1 = new TextDecoder("latin1");
+  const { bytes, view, count } = directory;
   let at = directory.start;
   for (let index = 0; index < count; index++) {
-    if (at + CENTRAL_SIZE > end) return yield fail("truncated", `The central record ${index} goes past the central directory.`);
-    if (view.getUint32(at, true) !== CENTRAL_SIGNATURE) return yield fail("bad-record", `The central record ${index} has a wrong signature.`);
     const flags = view.getUint16(at + 8, true);
     const method = view.getUint16(at + 10, true);
     const time = view.getUint16(at + 12, true);
@@ -283,18 +363,17 @@ function* centralRecords(directory: Directory): Generator<{ readonly ok: true; r
     const size = view.getUint32(at + 24, true);
     const nameLength = view.getUint16(at + 28, true);
     const extraLength = view.getUint16(at + 30, true);
-    const commentLength = view.getUint16(at + 32, true);
+    const external = view.getUint32(at + 38, true);
     const localOffset = view.getUint32(at + 42, true);
-    const next = at + CENTRAL_SIZE + nameLength + extraLength + commentLength;
-    if (next > end) return yield fail("truncated", `The central record ${index} goes past the central directory.`);
-    const rawName = bytes.subarray(at + CENTRAL_SIZE, at + CENTRAL_SIZE + nameLength);
-    const name = ((flags & FLAG_UTF8) !== 0 ? decodeUtf8 : decodeLatin1).decode(rawName);
+    const name = nameOf(bytes.subarray(at + CENTRAL_SIZE, at + CENTRAL_SIZE + nameLength), flags);
+    // Some programs write the Unix mode under the name of another system, and other programs read it there
+    const mode = external >>> 16 === 0 ? null : (external >>> 16) & 0o7777;
     const modified = extendedTime(view, at + CENTRAL_SIZE + nameLength, extraLength) ?? dosTime(date, time);
-    at = next;
+    at = afterRecord(view, at);
     if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) {
       return yield fail("zip64", "The entry has a field of ZIP64. This reader does not read ZIP64.", name);
     }
-    yield { ok: true, record: { name, flags, method, crc, compressedSize, size, localOffset, modified } };
+    yield { ok: true, record: { name, kind: entryKind(name, external), mode, flags, method, crc, compressedSize, size, localOffset, modified } };
   }
 }
 
@@ -324,10 +403,14 @@ function entryData(directory: Directory, record: CentralRecord): { readonly ok: 
   return { ok: true, data: bytes.subarray(dataStart, dataStart + compressedSize) };
 }
 
-/** The record of one file of an archive, from the central directory, without its bytes. */
+/** The record of one entry of an archive, from the central directory, without its bytes. */
 export interface ZipEntryInfo {
-  /** The path of the file in the archive, with `/` separators. Join it to a folder only after a check with `isInside`. */
+  /** The path in the archive, with `/` separators. Join it to a folder only after a check of the entries with `findEscapes`. */
   readonly name: string;
+  /** The kind. The target of a symbolic link is in its bytes, so this record does not have it. */
+  readonly kind: ArchiveEntryKind;
+  /** The permission bits, or `null` when the archive has no Unix mode for the entry. */
+  readonly mode: number | null;
   /** The method: 0 (stored) or 8 (deflate). */
   readonly method: 0 | 8;
   /** The CRC-32 of the uncompressed bytes. */
@@ -347,18 +430,18 @@ export type ZipListResult = { readonly ok: true; readonly entries: readonly ZipE
 
 /** This function gives the public record of a central record that passed `refuseRecord`. */
 function entryInfo(record: CentralRecord): ZipEntryInfo {
-  const { name, crc, compressedSize, size, localOffset, modified } = record;
-  return { name, method: record.method === 0 ? 0 : 8, crc, compressedSize, size, offset: localOffset, modified };
+  const { name, kind, mode, crc, compressedSize, size, localOffset, modified } = record;
+  return { name, kind, mode, method: record.method === 0 ? 0 : 8, crc, compressedSize, size, offset: localOffset, modified };
 }
 
 /**
- * This function gives the record of each file of the ZIP archive in `bytes`, in the order of the central directory. It
- * inflates no data and reads no local header. It does not give folder entries.
+ * This function gives the record of each entry of the ZIP archive in `bytes`, in the order of the central directory. It
+ * inflates no data and reads no local header. It gives the folder entries only with the option `folders`.
  *
  * The function refuses the same archives as `readZipEntries`, and it applies only the limit `entries`. The names and the
  * times are the same as the names and the times of `readZipEntries`.
  */
-export function listZipEntries(bytes: Uint8Array, limits: Pick<ArchiveLimits, "entries"> = {}): ZipListResult {
+export function listZipEntries(bytes: Uint8Array, limits: Pick<ArchiveOptions, "entries" | "folders"> = {}): ZipListResult {
   const directory = readDirectory(bytes, limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries);
   if (!directory.ok) return directory;
   const entries: ZipEntryInfo[] = [];
@@ -366,7 +449,7 @@ export function listZipEntries(bytes: Uint8Array, limits: Pick<ArchiveLimits, "e
     if (!step.ok) return step;
     const refused = refuseRecord(step.record);
     if (refused !== null) return refused;
-    if (!isFolder(step.record)) entries.push(entryInfo(step.record));
+    if (!isFolder(step.record) || limits.folders === true) entries.push(entryInfo(step.record));
   }
   return { ok: true, entries };
 }
@@ -503,10 +586,14 @@ async function* entryChunks(data: Uint8Array, record: CentralRecord): AsyncGener
   if (((crc ^ 0xffffffff) >>> 0) !== record.crc) throw streamError("crc", "The CRC-32 of the entry is not the CRC-32 of the central directory.", record);
 }
 
-/** One file for the writer. */
+/** One entry for the writer. */
 export interface ZipWriteEntry {
-  /** The path of the file in the archive, with `/` separators. The writer writes it in UTF-8 with the UTF-8 flag. */
+  /** The path in the archive, with `/` separators. The writer writes it in UTF-8 with the UTF-8 flag. */
   readonly name: string;
+  /** The kind. The bytes of a symbolic link are its target. The name of a folder ends with `/`. Default: `directory` for such a name with no bytes, else `file`. */
+  readonly kind?: ArchiveEntryKind;
+  /** The permission bits. Default: `null`, and the archive has no Unix mode for a file or a folder. */
+  readonly mode?: number | null;
   /** The uncompressed bytes of the file. */
   readonly bytes: Uint8Array;
   /** The time of the last change of the file. Default: `null`, and the reader gives `null` for the entry. */
@@ -527,13 +614,25 @@ function dosFields(time: Date): { readonly date: number; readonly time: number }
   return { date, time: (time.getUTCHours() << 11) | (time.getUTCMinutes() << 5) | (time.getUTCSeconds() >>> 1) };
 }
 
+/** This function gives the external attributes of an entry: its Unix type and mode. A file or a folder with no mode has 0. */
+function externalOf(entry: ZipWriteEntry): number {
+  const kind = entry.kind ?? (entry.name.endsWith("/") && entry.bytes.length === 0 ? "directory" : "file");
+  if (kind === "other") throw new RangeError(`The entry "${entry.name}" is a special file, which the writer does not write.`);
+  if (kind === "directory" && (!entry.name.endsWith("/") || entry.bytes.length > 0)) throw new RangeError(`The folder "${entry.name}" has bytes, or its name does not end with "/".`);
+  const mode = entry.mode ?? (kind === "symlink" ? 0o777 : null);
+  if (mode === null) return 0;
+  if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777) throw new RangeError(`The mode of the entry "${entry.name}" is ${mode}, not permission bits.`);
+  return (((UNIX_TYPES[kind] | mode) << 16) | (kind === "directory" ? DOS_FOLDER : 0)) >>> 0;
+}
+
 /**
- * This function writes a ZIP archive of the entries, in their order. `readZipEntries` reads each entry back with its name and
- * its bytes. A time of change has an extended timestamp field, thus the reader gives it to the second. The same entries
- * give the same bytes with the same version of zlib.
+ * This function writes a ZIP archive of the entries, in their order. `readZipEntries` reads each entry back with its
+ * name, its kind, its mode and its bytes. A time of change has an extended timestamp field, thus the reader gives it to
+ * the second. The same entries give the same bytes with the same version of zlib.
  *
  * @throws RangeError when the archive needs ZIP64: more than 65,535 entries or more than 4 GiB. The function also throws
- * for a time before 1970 or after 2106, and for a method other than 0 or 8.
+ * for a time before 1970 or after 2106, and for a method other than 0 or 8. It throws for a mode that is not permission
+ * bits and for the kind `other`. A folder with bytes, or with no `/` at the end of its name, is an error too.
  */
 export function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array {
   if (entries.length > MAX_ENTRIES) throw new RangeError(`The archive has ${entries.length} entries, and a ZIP archive without ZIP64 has at most ${MAX_ENTRIES}.`);
@@ -544,6 +643,7 @@ export function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array {
   for (const entry of entries) {
     const method = entry.method ?? 8;
     if (method !== 0 && method !== 8) throw new RangeError(`The method of the entry "${entry.name}" is ${String(method)}, not 0 or 8.`);
+    const external = externalOf(entry);
     const name = encoder.encode(entry.name);
     const data = method === 8 ? new Uint8Array(deflateRawSync(entry.bytes)) : entry.bytes;
     const modified = entry.modified ?? null;
@@ -578,7 +678,7 @@ export function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array {
     const central = new Uint8Array(CENTRAL_SIZE + name.length + extra.length);
     const c = new DataView(central.buffer);
     c.setUint32(0, CENTRAL_SIGNATURE, true);
-    c.setUint16(4, 20, true);
+    c.setUint16(4, external === 0 ? 20 : MADE_BY_UNIX, true);
     c.setUint16(6, 20, true);
     c.setUint16(8, FLAG_UTF8, true);
     c.setUint16(10, method, true);
@@ -589,6 +689,7 @@ export function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array {
     c.setUint32(24, entry.bytes.length, true);
     c.setUint16(28, name.length, true);
     c.setUint16(30, extra.length, true);
+    c.setUint32(38, external, true);
     c.setUint32(42, offset, true);
     central.set(name, CENTRAL_SIZE);
     central.set(extra, CENTRAL_SIZE + name.length);

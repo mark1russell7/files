@@ -11,3 +11,13 @@ These results change with no new option:
 - `findFiles` throws the error of a named path that the system does not let it read, as `findEntries` does. Before, it gave no file and no error.
 - A pattern with a bracket or a brace, for example `app/[slug]/page.tsx`, also gives the file of that name.
 - A folder that goes away during a walk has no entries. Before, the walk threw `ENOENT`.
+
+The archive readers show each entry that other programs extract, or refuse the archive. The new function `findEscapes` of the entry `/archive` decides if a set of entries stays inside a folder, with its links. Each ZIP entry has a `kind`, a `mode` and a `linkTarget`, the option `folders` gives the folder entries, and `writeZipEntries` takes a `kind` and a `mode`.
+
+These results change with no new option:
+
+- The ZIP functions refuse an archive whose central directory has other bytes than its counted records (`bad-record`).
+- A ZIP name with no UTF-8 flag is UTF-8 when its bytes are valid UTF-8, else code page 437. Before, it was Latin-1.
+- `listTarEntries` gives an entry with the kind `other` for each type that it does not know, and for the label of a volume. Before, it left them out.
+- `listTarEntries` refuses other bytes after one block of zeros (`bad-record`). Before, it stopped there with no error.
+- `listTarEntries` refuses an archive with more header blocks than four for each permitted entry and 1,024 more (`limit`).
