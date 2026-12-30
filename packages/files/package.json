@@ -119,6 +119,9 @@
   },
   "devDependencies": {
     "@mark1russell7/cue": "^8.0.0",
+    "@mark1russell7/rigor-bench": "^0.5.10",
+    "@mark1russell7/rigor-generators": "^0.3.0",
+    "@mark1russell7/rigor-testkit": "^0.3.18",
     "@types/node": "^26.6.5",
     "@vitest/coverage-v8": "^5.1.0",
     "esbuild": "^0.28.2",

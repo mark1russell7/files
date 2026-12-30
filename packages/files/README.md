@@ -155,11 +155,15 @@ if (escapes.length > 0) throw new Error("The archive writes out of its folder.")
 
 The functions remove a leading `./` and read `\` as `/`. An unclosed `{` or `[` is a literal character.
 
+A group has the meaning of its alternatives, also with a `/` or a `**` in one: `{src/,}**/*.ts` is `src/**/*.ts` or `**/*.ts`. Two groups can multiply the count of the patterns. A glob that gives more than 4,096 patterns, or patterns with more than 4,096 wildcards, throws a `RangeError`.
+
+The time of a match grows with the length of the path, and not with a power of it. Thus a pattern with many wildcards cannot stop a server.
+
 By default the wildcards match a name that starts with a dot. With `{ dot: false }`, a wildcard does not match a leading dot, as in `matchesGlob` of `node:path`.
 
 With `{ slash: true }`, the wildcards also match a `/`, and `**` has the same meaning as `*`. The package patterns of pnpm have this rule.
 
-The entry `@mark1russell7/files/glob` has only the glob functions and imports no module. A browser can load it.
+The entry `@mark1russell7/files/glob` has only the glob functions and imports no `node:` module. A browser can load it.
 
 ```ts
 import { globBase, isGlob, matchesGlob } from "@mark1russell7/files";
@@ -178,7 +182,9 @@ isGlob("README.md");                                     // false
 - `isIgnored` tells if the rules ignore the path itself. The last rule that matches decides. A walk that stops at an ignored folder needs only this function.
 - `isIgnoredPath` also examines the folders above the path, as `git check-ignore --no-index` does. A path in an ignored folder is ignored, also after a rule with `!`.
 
-Put the rules of a folder after the rules of the folders above it. A test compares the result with `git check-ignore`. The entry `@mark1russell7/files/ignore` imports no module, so a browser can load it.
+The rules compare the bytes of a name in UTF-8, as git does: a `?` matches one byte, so `??` matches `é`. One carriage return at the end of a line is a part of the line end. Each other one is a character of the rule.
+
+Put the rules of a folder after the rules of the folders above it. A test compares the result with `git check-ignore` on generated rules and paths. The entry `@mark1russell7/files/ignore` imports no `node:` module, so a browser can load it.
 
 ```ts
 import { compileIgnore, isIgnoredPath } from "@mark1russell7/files/ignore";
@@ -229,8 +235,10 @@ filesMark(["a.json", "b.json"]);   // the same text while no file changes
 ```
 
 - Each read examines the file with one `stat`. It compares the file id, the size, and the times of the last write and the last change.
-- A write with a temporary file and a rename is always a change, because it makes a new file id.
-- Two writes in place of the same size in one tick of the clock can have the same stats. Call `forget` after such a write, or from a watch.
+- Two writes in one tick of the clock can have the same stats, also with a temporary file and a rename. Thus the cache does not trust the stats of a new change.
+- A read in the first 50 ms after a change reads the file again the next time. On a file system with whole seconds, this time is 2.1 seconds.
+- `filesMark` has the same rule. While a file has such a new change, each mark is different.
+- A network drive can have a clock that differs from the clock of the computer. For a file on such a drive, call `forget` after a write, or from a watch.
 - A file that changes during its read does not go into memory.
 - The entry with the oldest read goes first when the text passes the limit. One character counts as one byte.
 - With no argument, the limit is 160 MiB, and one eighth of the heap limit at most.
@@ -328,6 +336,8 @@ import { findEntries } from "@mark1russell7/files";
 const entries = findEntries({ root: process.cwd(), include: ["src/**"], ignore: ["src/gen/**"], skip: [] });
 entries[0]; // { path: "/work/src", kind: "directory" }
 ```
+
+The walk reads only the folders that a pattern needs. For `*.json` it reads the root and no other folder. With more than one pattern, it reads each folder one time.
 
 `findFilesAsync` and `findEntriesAsync` give the same results with `node:fs/promises`. Use them in a server: the walk does not block the event loop.
 

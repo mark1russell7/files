@@ -1,0 +1,12 @@
+{
+  "packages": {
+    "files": {
+      "dir": "packages/files",
+      "mutate": ["src/**/*.ts", "!src/**/*.test.ts", "!src/index.ts"],
+      "gate": 60,
+      "gateOver": "package",
+      "vitestConfig": "vitest.mutation.config.ts",
+      "cuts": { "all": { "files": ["src/**/*.ts"], "count": 2 } }
+    }
+  }
+}

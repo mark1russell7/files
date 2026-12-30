@@ -38,7 +38,7 @@ function start(code: string): ChildProcess {
 const PROGRAM = `
   const { closeSync, openSync, renameSync, writeFileSync, writeSync } = require("node:fs");
   const file = process.argv[1];
-  const documentOf = (n) => JSON.stringify({ n: String(n).padStart(4, "0"), body: String(n % 10).repeat(20_000 + n), end: String(n).padStart(4, "0") });
+  const documentOf = (n) => JSON.stringify({ n: String(n).padStart(4, "0"), body: String(n % 10).repeat(20_000), end: String(n).padStart(4, "0") });
   const replace = (n) => {
     writeFileSync(file + ".tmp", documentOf(n));
     for (;;) try { return renameSync(file + ".tmp", file); } catch (error) { if (!["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error; }
@@ -47,8 +47,8 @@ const PROGRAM = `
 
 /**
  * The document of a program: its number is at its start and at its end, so a half of a document is not a document.
- * Each document has a size of its own. A file system can give the file id of a removed file to a new file. So two documents of one size
- * in one tick of the clock can have the same stats, and the cache then gives the older one.
+ * All documents have one size. A file system can give the file id of a removed file to a new file. So two documents in one tick of the
+ * clock can have the same stats, and the cache must not take the older one from memory.
  */
 interface Numbered {
   readonly n: string;
@@ -57,7 +57,7 @@ interface Numbered {
 }
 
 /** This function gives the document `n` with the text of a program. */
-const documentOf = (n: number): string => JSON.stringify({ n: String(n).padStart(4, "0"), body: String(n % 10).repeat(20_000 + n), end: String(n).padStart(4, "0") });
+const documentOf = (n: number): string => JSON.stringify({ n: String(n).padStart(4, "0"), body: String(n % 10).repeat(20_000), end: String(n).padStart(4, "0") });
 
 /** This function gives the result of a read, and tries again on Windows while the rename of the other process has the file. */
 function again<Value>(read: () => Value): Value {

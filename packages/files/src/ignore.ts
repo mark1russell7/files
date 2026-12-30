@@ -9,13 +9,20 @@
  * - A rule with a `/` at its start or in its middle matches the path from the folder of the file. Other rules match the last segment.
  * - `*` and `?` match characters in one segment. `[abc]`, `[!abc]` and `[^abc]` match one character of a segment.
  * - `**` as a whole segment matches zero or more segments.
+ * - A line ends with a line feed, or with a carriage return and a line feed. Each other carriage return is a part of the rule.
+ * - git compares bytes. Thus a `?` or a set matches one byte of the UTF-8 form of a name, not one character.
  *
  * A path uses `/`, and it is relative to the top of the tree. A folder of a file of rules is relative to the same top.
  */
 
+import { GroupNames, starred } from "./wildcards.ts";
+
 /** One compiled rule of a `.gitignore` file. */
 export interface IgnoreRule {
-  /** This value is the expression that the subject of the rule must match from start to end. */
+  /**
+   * This value is the expression that the subject of the rule must match from start to end. It has one character for each byte of the
+   * UTF-8 form, so it reads a subject with only ASCII characters as it is.
+   */
   readonly regex: RegExp;
   /** This value tells if the rule includes a path again (a rule that starts with `!`). */
   readonly negate: boolean;
@@ -33,87 +40,118 @@ export interface IgnoreRule {
  */
 export function compileIgnore(text: string, base: string): IgnoreRule[] | null {
   const rules: IgnoreRule[] = [];
-  for (let line of text.replace(/\r/g, "").split("\n")) {
-    if (line === "" || line.startsWith("#")) continue;
-    // Trailing spaces are not part of the rule, unless a backslash escapes them.
-    line = line.replace(/(?<!\\)\s+$/, "");
-    if (line === "") continue;
-    let negate = false;
-    if (line.startsWith("!")) {
-      negate = true;
-      line = line.slice(1);
-    } else if (line.startsWith("\\!") || line.startsWith("\\#")) line = line.slice(1);
-    let dirOnly = false;
-    if (line.endsWith("/") && !line.endsWith("\\/")) {
-      dirOnly = true;
-      line = line.slice(0, -1);
-    }
+  // git skips a byte order mark at the start, and it reads the last line as a line with an end
+  for (const raw of `${text.replace(/^\uFEFF/, "")}\n`.split(/\r?\n/)) {
+    if (raw.startsWith("#")) continue;
+    let line = withoutEndSpaces(raw);
+    const negate = line.startsWith("!");
+    if (negate) line = line.slice(1);
+    const dirOnly = line.endsWith("/");
+    if (dirOnly) line = line.slice(0, -1);
     if (line === "") continue;
     const anchored = line.includes("/");
     if (line.startsWith("/")) line = line.slice(1);
-    const source = globSource(line);
+    const source = globSource(bytesOf(line));
     if (source === null) return null;
     rules.push({ regex: new RegExp(`^${source}$`), negate, dirOnly, anchored, base });
   }
   return rules;
 }
 
+/** This function removes the spaces at the end of a line. A backslash keeps the space after it, but not when it is an escaped backslash. */
+function withoutEndSpaces(line: string): string {
+  let end = line.length;
+  while (line[end - 1] === " ") end -= 1;
+  let slashes = 0;
+  while (line[end - 1 - slashes] === "\\") slashes += 1;
+  return line.slice(0, slashes % 2 === 1 ? end + 1 : end);
+}
+
+/** This function gives the UTF-8 form of a text, with one character for each byte. A text with only ASCII characters stays as it is. */
+function bytesOf(text: string): string {
+  if (/^[\x00-\x7f]*$/.test(text)) return text;
+  return Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("");
+}
+
+/** One segment of a `**` in a rule. git lets it match an empty name too. */
+const ANY_FOLDER = "(?:[^/]*/)";
+
 /** This function translates one glob of git (wildmatch with the path flag) to the source of a regular expression, or `null`. */
 function globSource(glob: string): string | null {
-  let out = "";
-  let at = 0;
-  while (at < glob.length) {
+  const names = new GroupNames();
+  const blocks: string[] = [];
+  let block = "";
+  let texts = [""];
+  const add = (source: string): void => void (texts[texts.length - 1] += source);
+  const endSegment = (after: string): void => {
+    block += starred(names, "[^/]", texts) + after;
+    texts = [""];
+  };
+  for (let at = 0; at < glob.length; at += 1) {
     const char = glob[at] as string;
-    if (char === "\\") {
-      const next = glob[at + 1];
-      if (next === undefined) return null;
-      out += escapeRegex(next);
-      at += 2;
-      continue;
-    }
     if (char === "*") {
-      let stars = 1;
-      while (glob[at + stars] === "*") stars += 1;
-      const before = at === 0 || glob[at - 1] === "/";
-      const after = at + stars === glob.length || glob[at + stars] === "/";
-      if (stars >= 2 && before && after) {
-        // `**/` at the start or in the middle matches no folder or many folders. `/**` at the end matches all inside.
-        if (at + stars === glob.length) out += ".*";
-        else {
-          out += "(?:.*/)?";
-          at += 1;
-        }
-      } else out += "[^/]*";
-      at += stars;
-      continue;
-    }
-    if (char === "?") {
-      out += "[^/]";
-      at += 1;
-      continue;
-    }
-    if (char === "[") {
-      let end = at + 1;
-      if (glob[end] === "!" || glob[end] === "^") end += 1;
-      if (glob[end] === "]") end += 1;
-      while (end < glob.length && glob[end] !== "]") end += 1;
-      if (end >= glob.length) return null;
-      let body = glob.slice(at + 1, end);
-      if (body.includes("[:") || body.includes("\\")) return null;
-      let negate = false;
-      if (body.startsWith("!") || body.startsWith("^")) {
-        negate = true;
-        body = body.slice(1);
+      const first = at;
+      while (glob[at + 1] === "*") at += 1;
+      // An older git, for example 2.47, reads the `**` of `a**/b` as folders. Its documentation says that these stars are one `*`.
+      const before = first === 0 || glob[first - 1] === "/";
+      const next = glob[at + 1];
+      const escapedSlash = next === "\\" && glob[at + 2] === "/";
+      if (at === first || !before || (next !== undefined && next !== "/" && !escapedSlash)) {
+        texts.push("");
+        continue;
       }
-      const escaped = body.replace(/[\]\\^]/g, (match) => `\\${match}`);
-      out += negate ? `(?!/)[^${escaped}]` : `(?!/)[${escaped}]`;
-      at = end + 1;
-      continue;
-    }
-    out += escapeRegex(char);
-    at += 1;
+      if (escapedSlash) return null;
+      // `**/` at the start or in the middle matches no folder or many folders. `/**` at the end matches all inside.
+      endSegment("");
+      blocks.push(block);
+      block = "";
+      if (next === undefined) texts.push("");
+      else at += 1;
+    } else if (char === "/") endSegment("/");
+    else if (char === "?") add("[^/]");
+    else if (char === "[") {
+      const set = setAt(glob, at);
+      if (set === null) return null;
+      add(set.source);
+      at = set.end;
+    } else if (char === "\\") {
+      at += 1;
+      const next = glob[at];
+      if (next === undefined) return null;
+      if (next === "/") endSegment("/");
+      else add(escapeRegex(next));
+    } else add(escapeRegex(char));
   }
-  return out;
+  endSegment("");
+  return starred(names, ANY_FOLDER, [...blocks, block]);
+}
+
+/** This function translates the set at `open` to its source, with the index of its `]`. It gives `null` for a set with no end, a class or a backslash. */
+function setAt(glob: string, open: number): { readonly source: string; readonly end: number } | null {
+  const negate = glob[open + 1] === "!" || glob[open + 1] === "^";
+  const start = open + (negate ? 2 : 1);
+  // A `]` that is the first character of the set is one of its characters
+  const end = glob.indexOf("]", start + 1);
+  if (end === -1) return null;
+  const body = glob.slice(start, end);
+  if (body.includes("[:") || body.includes("\\")) return null;
+  let chars = "";
+  for (let at = 0; at < body.length; at += 1) {
+    const from = body[at] as string;
+    chars += escapeSet(from);
+    // A range with its ends in the wrong order has only its first character
+    if (body[at + 1] === "-" && at + 2 < body.length) {
+      const to = body[at + 2] as string;
+      if (from <= to) chars += `-${escapeSet(to)}`;
+      at += 2;
+    }
+  }
+  return { source: `(?!/)[${negate ? "^" : ""}${chars}]`, end };
+}
+
+/** This function escapes one character of a set. */
+function escapeSet(char: string): string {
+  return /[\]\\^-]/.test(char) ? `\\${char}` : char;
 }
 
 /** This function escapes one character for a regular expression. */
@@ -128,12 +166,13 @@ function escapeRegex(char: string): string {
  */
 export function isIgnored(path: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean {
   let result = false;
+  const bytes = bytesOf(path) === path ? (text: string): string => text : bytesOf;
   for (const rule of rules) {
     if (rule.dirOnly && !isDir) continue;
     if (rule.base !== "" && !path.startsWith(`${rule.base}/`)) continue;
     const relative = rule.base === "" ? path : path.slice(rule.base.length + 1);
     const subject = rule.anchored ? relative : relative.slice(relative.lastIndexOf("/") + 1);
-    if (rule.regex.test(subject)) result = !rule.negate;
+    if (rule.regex.test(bytes(subject))) result = !rule.negate;
   }
   return result;
 }

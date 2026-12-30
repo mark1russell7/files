@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cacheBytesFor, DEFAULT_CACHE_BYTES, FileTextCache, filesMark } from "./text-cache.ts";
@@ -8,10 +9,25 @@ import { cacheBytesFor, DEFAULT_CACHE_BYTES, FileTextCache, filesMark } from "./
 /** A step that the next read of a file does after its read, as a second program that writes at that time. */
 const between = vi.hoisted(() => ({ step: undefined as (() => void) | undefined }));
 
+/** The parts that replace a part of each stat, as a file system whose clock did not tick and that gave the same file id again. */
+const stat = vi.hoisted(() => ({ parts: undefined as { ino?: number; mtimeMs?: number; ctimeMs?: number } | undefined }));
+
+/** The heap limit of the process, when a test sets it. */
+const heap = vi.hoisted(() => ({ limit: undefined as number | undefined }));
+
+vi.mock("node:v8", async (load) => {
+  const v8 = await load<typeof import("node:v8")>();
+  return { ...v8, getHeapStatistics: () => ({ ...v8.getHeapStatistics(), ...(heap.limit === undefined ? {} : { heap_size_limit: heap.limit }) }) };
+});
+
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof import("node:fs")>();
   return {
     ...fs,
+    statSync: ((...args: Parameters<typeof fs.statSync>) => {
+      const stats = fs.statSync(...args);
+      return stats === undefined || stat.parts === undefined ? stats : Object.assign(stats, stat.parts);
+    }) as typeof fs.statSync,
     readFileSync: ((...args: Parameters<typeof fs.readFileSync>) => {
       const text = fs.readFileSync(...args);
       const { step } = between;
@@ -31,6 +47,9 @@ beforeEach(() => {
 
 afterEach(() => {
   between.step = undefined;
+  stat.parts = undefined;
+  heap.limit = undefined;
+  vi.useRealTimers();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -44,8 +63,19 @@ function replaceWithSameTime(file: string, text: string): void {
   renameSync(`${file}.tmp`, file);
 }
 
+/** This function moves the clock to a time after the writes of a test. Thus each write is old, and the stats show each change. */
+function muchLater(): void {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3_600_000 });
+}
+
+/** This function moves the clock to a time. */
+function moveTo(now: number): void {
+  vi.useFakeTimers({ toFake: ["Date"], now });
+}
+
 describe("FileTextCache", () => {
   it("reads an unchanged file one time, and then gives its text from memory", () => {
+    muchLater();
     writeFileSync(at("a"), '{"n":1}');
     const cache = new FileTextCache();
     const first = cache.read(at("a"));
@@ -99,6 +129,7 @@ describe("FileTextCache", () => {
   });
 
   it("holds at most maxBytes, and removes the entry with the oldest read first", () => {
+    muchLater();
     const cache = new FileTextCache(10);
     for (const name of ["a", "b", "c"]) writeFileSync(at(name), "12345");
     cache.read(at("a"));
@@ -131,7 +162,7 @@ describe("FileTextCache", () => {
   it("gives the same text as a read of the file for each run of writes, reads, forgets and clears, and never passes its limit", () => {
     const name = fc.constantFrom("a", "b", "c");
     const step = fc.oneof(
-      fc.record({ kind: fc.constant("write" as const), name, text: fc.string({ maxLength: 8 }) }),
+      fc.record({ kind: fc.constant("write" as const), name, text: fc.oneof(fc.string({ maxLength: 8 }), fc.constantFrom("a", "b", "c", "d")) }),
       fc.record({ kind: fc.constant("read" as const), name }),
       fc.record({ kind: fc.constant("forget" as const), name }),
       fc.record({ kind: fc.constant("clear" as const) }),
@@ -151,8 +182,83 @@ describe("FileTextCache", () => {
           if (entries === 0) expect(bytes).toBe(0);
         }
       }),
-      { numRuns: 60 },
+      { numRuns: 60, seed: seedOf("steps of the text cache") },
     );
+  });
+});
+
+describe("a file soon after its write", () => {
+  /** A time of the last change with a part of a second. */
+  const tick = 1_790_000_000_123;
+
+  it("gives the text of each atomic write of one size", () => {
+    const cache = new FileTextCache();
+    for (let n = 0; n < 2000; n++) {
+      const text = String(n).padStart(6, "0");
+      replaceWithSameTime(at("a"), text);
+      expect(cache.read(at("a")).text).toBe(text);
+    }
+  });
+
+  it("gives the text of each write, also when three writes have the same stats", () => {
+    stat.parts = { ino: 1, mtimeMs: T * 1000, ctimeMs: tick };
+    const cache = new FileTextCache();
+    for (const [text, age] of [["A", 0], ["B", 5], ["C", 15]] as const) {
+      moveTo(tick + age);
+      replaceWithSameTime(at("a"), text);
+      expect(cache.read(at("a")).text).toBe(text);
+    }
+    expect(cache.counts()).toMatchObject({ hits: 0, reads: 3, entries: 1, bytes: 1 });
+  });
+
+  it.each([
+    ["with a part of a second", { ctimeMs: tick }, tick, 50],
+    ["in whole seconds", { ctimeMs: T * 1000 }, T * 1000, 2100],
+    ["of the last write, when the file system has no time of the last change", { ctimeMs: 0, mtimeMs: tick }, tick, 50],
+  ])("comes from memory when the change is old enough: a time %s", (_name, parts, changed, age) => {
+    stat.parts = parts;
+    writeFileSync(at("a"), "x");
+    const cache = new FileTextCache();
+    moveTo(changed + age - 1);
+    const first = cache.read(at("a"));
+    // The object stays the same while the text stays the same, so a caller can keep a result for it
+    expect(cache.read(at("a"))).toBe(first);
+    expect(cache.counts()).toMatchObject({ hits: 0, reads: 2, entries: 1 });
+    moveTo(changed + age);
+    expect(cache.read(at("a"))).toBe(first);
+    expect(cache.counts()).toMatchObject({ hits: 0, reads: 3 });
+    expect(cache.read(at("a"))).toBe(first);
+    expect(cache.counts()).toMatchObject({ hits: 1, reads: 3, entries: 1, bytes: 1 });
+  });
+
+  it("is not old when the write is after the start of the read", () => {
+    stat.parts = { ino: 1, mtimeMs: tick, ctimeMs: tick };
+    writeFileSync(at("a"), "A");
+    const cache = new FileTextCache();
+    moveTo(tick + 10);
+    // The clock moves on during the read, and the age at the start of the read decides
+    between.step = () => moveTo(tick + 500);
+    cache.read(at("a"));
+    writeFileSync(at("a"), "B");
+    expect(cache.read(at("a")).text).toBe("B");
+  });
+
+  it.each([
+    ["the time of the last change", { ctimeMs: tick + 20 }],
+    ["the time of the last write", { mtimeMs: tick + 20 }],
+    ["the file id", { ino: 2 }],
+  ])("is read again when only %s is different", (_name, changed) => {
+    const parts = { ino: 1, mtimeMs: tick, ctimeMs: tick };
+    stat.parts = parts;
+    writeFileSync(at("a"), "A");
+    const cache = new FileTextCache();
+    moveTo(tick + 60_000);
+    const mark = filesMark([at("a")]);
+    cache.read(at("a"));
+    writeFileSync(at("a"), "B");
+    stat.parts = { ...parts, ...changed };
+    expect(cache.read(at("a")).text).toBe("B");
+    expect(filesMark([at("a")])).not.toBe(mark);
   });
 });
 
@@ -171,6 +277,7 @@ describe("the limit of the cache", () => {
   });
 
   it("follows the data after fit: a larger limit holds more", () => {
+    muchLater();
     const cache = new FileTextCache(10);
     for (const name of ["a", "b"]) writeFileSync(at(name), "1234567");
     cache.read(at("a"));
@@ -179,10 +286,21 @@ describe("the limit of the cache", () => {
     cache.read(at("b"));
     expect(cache.counts()).toMatchObject({ entries: 2, evictions: 0 });
   });
+
+  it("removes the oldest entries at once when fit gives a lower limit", () => {
+    const cache = new FileTextCache(1000);
+    for (const name of ["a", "b", "c"]) writeFileSync(at(name), "12345");
+    for (const name of ["a", "b", "c"]) cache.read(at(name));
+    heap.limit = 80;
+    cache.fit(100);
+    expect(cache.maxBytes).toBe(10);
+    expect(cache.counts()).toMatchObject({ entries: 2, bytes: 10, evictions: 1 });
+  });
 });
 
 describe("filesMark", () => {
   it("is the same with no change, and another one after a write, a new file and a removed file", () => {
+    muchLater();
     replaceWithSameTime(at("a"), "one");
     const files = [at("a"), at("b")];
     const marks = [filesMark(files)];
@@ -196,5 +314,18 @@ describe("filesMark", () => {
     marks.push(filesMark(files));
     expect(new Set(marks).size).toBe(4);
     expect(filesMark([])).toBe("");
+  });
+
+  it("is another one at each call while a file has a change that is not old", () => {
+    const tick = 1_790_000_000_123;
+    stat.parts = { ino: 1, mtimeMs: tick, ctimeMs: tick };
+    writeFileSync(at("a"), "A");
+    moveTo(tick + 49);
+    const files = [at("a")];
+    const marks = [filesMark(files), filesMark(files)];
+    moveTo(tick + 50);
+    marks.push(filesMark(files));
+    expect(new Set(marks).size).toBe(3);
+    expect(filesMark(files)).toBe(marks[2]);
   });
 });

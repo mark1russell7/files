@@ -6,8 +6,9 @@
 import { lstatSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { folderExpression } from "./glob-source.ts";
 import { globBase, globToRegExp, isGlob } from "./glob.ts";
-import { toPosix } from "./paths.ts";
+import { isInside, toPosix } from "./paths.ts";
 import { runAsync, runSync } from "./steps.ts";
 
 /** The names of the folders that `findFiles` does not enter by default. */
@@ -85,9 +86,42 @@ type Request =
 /** The steps of a walk. The generator yields each request and gets its answer. At the end, it gives the result. */
 type Steps<T> = Generator<Request, T, unknown>;
 
-/** This step gives the entries of a folder. */
-function* readFolder(path: string): Steps<Dirent[]> {
-  return (yield { op: "readdir", path }) as Dirent[];
+/** The include globs of one walk that start in one folder. The walk visits the folder one time for all of them. */
+interface Visit {
+  readonly base: string;
+  /** This function tells if a glob matches the path. */
+  readonly matches: (path: string) => boolean;
+  /** This function tells if a path below the folder can have a match. The walk does not read each other folder. */
+  readonly needed: (path: string) => boolean;
+}
+
+/** This function gives the visits of the include globs of a walk. */
+function visitsOf(root: string, include: readonly string[], glob: { readonly dot: boolean }): Visit[] {
+  const globs = include.map((pattern) => relativePattern(root, pattern)).filter(isGlob);
+  const byBase = Map.groupBy(globs, (one) => resolve(root, globBase(one)));
+  const someOf = (expressions: readonly RegExp[]) => (path: string): boolean => {
+    const name = toPosix(relative(root, path));
+    return expressions.some((one) => one.test(name));
+  };
+  return Array.from(byBase, ([base, ones]) => ({
+    base,
+    matches: someOf(ones.map((one) => globToRegExp(one, glob))),
+    needed: someOf(ones.map((one) => folderExpression(one, glob.dot))),
+  }));
+}
+
+/**
+ * This function gives the step that reads a folder. The visits of two folders can meet when one folder is in the other. Only there, the
+ * step keeps the entries, so the walk reads each folder one time.
+ */
+function folderReader(visits: readonly Visit[]): (path: string) => Steps<Dirent[]> {
+  const shared = visits.filter(({ base }) => visits.some((other) => other.base !== base && isInside(other.base, base)));
+  const kept = new Map<string, Dirent[]>();
+  return function* (path) {
+    const entries = kept.get(path) ?? ((yield { op: "readdir", path }) as Dirent[]);
+    if (shared.some(({ base }) => isInside(base, path))) kept.set(path, entries);
+    return entries;
+  };
 }
 
 /** This step gives the `lstat` result of a path, or `undefined` when no entry is at the path. */
@@ -239,16 +273,15 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
     const wild = isGlob(normalized);
     // The name of a file can have a bracket or a brace. A "*" or a "?" is always a wildcard.
     if (!/[*?]/.test(normalized)) yield* findNamed(resolve(root, normalized), wild, filesOnly, findings);
-    if (!wild) continue;
-
-    const matcher = globToRegExp(normalized, glob);
-    const matches = (path: string): boolean => matcher.test(toPosix(relative(root, path)));
-
-    /** This step records a link that is not in the result, when the pattern matches it or when it hides a folder. */
+  }
+  const visits = visitsOf(root, options.include, glob);
+  const readFolder = folderReader(visits);
+  for (const { base, matches, needed } of visits) {
+    /** This step records a link that is not in the result, when a pattern matches it or when it hides a folder of a pattern. */
     function* leaveLink(path: string): Steps<void> {
       if (!findings.reports) return;
       try {
-        if (matches(path) || (yield* statOf(path))?.isDirectory()) findings.leave(path, "link", "symlink");
+        if (matches(path) || (needed(path) && (yield* statOf(path))?.isDirectory())) findings.leave(path, "link", "symlink");
       } catch (error) {
         findings.refused(path, "symlink", error);
       }
@@ -268,11 +301,15 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
         const path = join(folder, entry.name);
         const kind = kindOf(entry);
         if (kind === "directory") {
+          const enters = needed(path);
+          const matched = !filesOnly && matches(path);
+          // No pattern can match this folder or an entry below it, so the walk leaves out nothing here
+          if (!enters && !matched) continue;
           if (skip.has(entry.name)) findings.leave(path, "skipped", kind);
           else if (isIgnored(path, kind)) findings.leave(path, "ignored", kind);
           else {
-            if (!filesOnly && matches(path)) findings.add(path, kind);
-            yield* visit(path);
+            if (matched) findings.add(path, kind);
+            if (enters) yield* visit(path);
           }
         } else if (!matches(path)) {
           if (kind === "symlink") yield* leaveLink(path);
@@ -283,7 +320,6 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
     }
 
     // The pattern names its base folder, so the walk enters it: also a link, a skipped name and an ignored folder
-    const base = resolve(root, globBase(normalized));
     let own: Stats | undefined;
     let target: Stats | undefined;
     try {

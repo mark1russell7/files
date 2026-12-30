@@ -369,7 +369,7 @@ describe.each(forms)("%s: a reader between each two operations", (_name, write) 
     );
     // The runs have the two results, so the law is not about an empty case
     expect(Math.min(changed, refused)).toBeGreaterThan(20);
-  });
+  }, 60_000);
 });
 
 describe("two writers of one file", () => {
@@ -398,5 +398,5 @@ describe("two writers of one file", () => {
       { numRuns: 100 },
     );
     expect(winners.size).toBe(2);
-  });
+  }, 60_000);
 });

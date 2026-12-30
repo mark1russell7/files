@@ -18,6 +18,40 @@ describe("compileIgnore", () => {
     expect(compileIgnore("[abc\n", "")).toBeNull();
     expect(compileIgnore("[a\\b]\n", "")).toBeNull();
     expect(compileIgnore("end\\", "")).toBeNull();
+    expect(compileIgnore("end\\/", "")).toBeNull();
+    expect(compileIgnore("**\\/a", "")).toBeNull();
+  });
+
+  it("removes one carriage return at the end of a line, and keeps each other one", () => {
+    // The rule of the GitHub template for the macOS file: the name ends with a carriage return
+    for (const text of ["Icon\r\r\n", "Icon[\r]\r\n", "Icon[\r]\n"]) {
+      const rules = rulesOf(text);
+      expect([text, isIgnored("Icon\r", false, rules), isIgnoredPath("src/components/Icon/index.tsx", false, rules)]).toEqual([text, true, false]);
+    }
+    for (const text of ["Icon\r\n", "Icon\r", "Icon"]) expect([text, isIgnored("Icon", false, rulesOf(text))]).toEqual([text, true]);
+    expect(isIgnored("a\rb", false, rulesOf("a\rb\n"))).toBe(true);
+  });
+
+  it("skips one byte order mark, and removes only the spaces at the end that no backslash keeps", () => {
+    expect(isIgnored("a", false, rulesOf("\uFEFFa\n"))).toBe(true);
+    const cases: Array<[rule: string, name: string]> = [["a  ", "a"], ["a\\  ", "a "], ["a\\\\ ", "a\\"], ["a\t", "a\t"], ["a \t", "a \t"]];
+    for (const [rule, name] of cases) expect([rule, isIgnored(name, false, rulesOf(rule))]).toEqual([rule, true]);
+    expect(isIgnored("a", false, rulesOf("a\t"))).toBe(false);
+  });
+
+  it("reads the sets as git does, also with a range in the wrong order", () => {
+    const names = ["a", "b", "c", "d", "-", "]", "x"];
+    const read = (set: string): string => names.filter((name) => isIgnored(name, false, rulesOf(set))).join("");
+    expect([read("[a-c]"), read("[c-a]"), read("[a-]"), read("[!a-c]"), read("[]a]"), read("[^]a]"), read("[a-c-d]")]).toEqual(["abc", "c", "a-", "d-]x", "a]", "bcd-x", "abcd-"]);
+    // A set does not match a `/`, also when its range has one
+    expect(isIgnored("a/b", false, rulesOf("/a[+-9]b"))).toBe(false);
+    expect(isIgnored("a.b", false, rulesOf("/a[+-9]b"))).toBe(true);
+    expect(isIgnored("a/b", false, rulesOf("/a[!x]b"))).toBe(false);
+  });
+
+  it("compares the bytes of a name, as git does", () => {
+    // The letter has two bytes
+    expect(["?", "??", "???", "é", "[é]"].map((rule) => isIgnored("é", false, rulesOf(rule)))).toEqual([false, true, false, true, false]);
   });
 
   it("reads no rule from blank lines, comments, a lone ! or a lone /", () => {
@@ -48,6 +82,11 @@ describe("isIgnored", () => {
     expect(isIgnored("sub/only.txt", false, rules)).toBe(true);
     expect(isIgnored("only.txt", false, rules)).toBe(false);
     expect(isIgnored("subway/only.txt", false, rules)).toBe(false);
+  });
+
+  it("reads two stars after a text as one star", () => {
+    const rules = rulesOf("a**/b\n");
+    expect(["a/b", "ax/b", "ab", "a/c/b"].map((path) => isIgnored(path, false, rules))).toEqual([true, true, false, false]);
   });
 
   it("reads escapes, ** at the end and the sets of git", () => {
