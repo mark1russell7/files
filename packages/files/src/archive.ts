@@ -28,8 +28,8 @@ export { ESCAPE_REASONS, findEscapes, type ArchiveEscape, type EscapeEntry, type
 export { DEFAULT_TAR_LIMITS, TAR_ERROR_KINDS, listTarEntries, type TarEntryInfo, type TarEntryKind, type TarError, type TarErrorKind, type TarLimits, type TarListResult } from "./tar.ts";
 
 /**
- * The kind of an entry of an archive. The kind comes from the Unix type of the entry. Without that type, a `/` at the end
- * of the name or the folder flag of DOS tells that the entry is a folder. `other` is a device, a FIFO or a socket.
+ * The kind of an entry of an archive. The kind comes from the Unix type of the entry, or from the folder flag of DOS.
+ * An entry with no bytes and a `/` at the end of its name is a folder too. `other` is a device, a FIFO or a socket.
  */
 export type ArchiveEntryKind = "file" | "directory" | "symlink" | "other";
 
@@ -144,11 +144,11 @@ function nameOf(bytes: Uint8Array, flags: number): string {
   }
 }
 
-/** This function gives the kind of an entry from its name and its external attributes. */
-function entryKind(name: string, external: number): ArchiveEntryKind {
+/** This function gives the kind of an entry from its name, its external attributes and its size. A slash does not make an entry with bytes a folder. */
+function entryKind(name: string, external: number, size: number): ArchiveEntryKind {
   const type = (external >>> 16) & TYPE_BITS;
   if (type === UNIX_TYPES.symlink) return "symlink";
-  if (type === UNIX_TYPES.directory || name.endsWith("/") || (type === 0 && (external & DOS_FOLDER) !== 0)) return "directory";
+  if (type === UNIX_TYPES.directory || (type === 0 && (external & DOS_FOLDER) !== 0) || (size === 0 && name.endsWith("/"))) return "directory";
   return type === 0 || type === UNIX_TYPES.file ? "file" : "other";
 }
 
@@ -373,7 +373,7 @@ function* centralRecords(directory: Directory): Generator<{ readonly ok: true; r
     if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) {
       return yield fail("zip64", "The entry has a field of ZIP64. This reader does not read ZIP64.", name);
     }
-    yield { ok: true, record: { name, kind: entryKind(name, external), mode, flags, method, crc, compressedSize, size, localOffset, modified } };
+    yield { ok: true, record: { name, kind: entryKind(name, external, size), mode, flags, method, crc, compressedSize, size, localOffset, modified } };
   }
 }
 

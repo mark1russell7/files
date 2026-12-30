@@ -439,6 +439,15 @@ describe("writeZipEntries, with kinds and modes", () => {
     expect(names(bytes)).toEqual(["a/"]);
   });
 
+  it("reads an entry with bytes as a file, also with a slash at the end of its name", () => {
+    for (const mode of [undefined, 0o644]) {
+      const read = readZipEntries(writeZipEntries([{ name: "a/", bytes: text("x"), ...(mode === undefined ? {} : { mode }) }]));
+      expect(read).toMatchObject({ ok: true, entries: [{ name: "a/", kind: "file", mode: mode ?? null, bytes: text("x") }] });
+    }
+    // With no bytes, the slash makes it a folder, and the reader leaves it out by default
+    expect(readZipEntries(writeZipEntries([{ name: "a/", bytes: text("") }]))).toMatchObject({ ok: true, entries: [] });
+  });
+
   it("refuses a kind and a mode that it cannot write", () => {
     expect(() => writeZipEntries([{ name: "a", bytes: text(""), kind: "other" }])).toThrow(RangeError);
     expect(() => writeZipEntries([{ name: "a", bytes: text(""), kind: "directory" }])).toThrow(RangeError);
