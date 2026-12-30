@@ -3,14 +3,17 @@
  *
  * - A read examines the file first, with one `stat`. The cache compares the file id, the size, the time of the last write and the
  *   time of the last change. When these are the same as at the last read, the text comes from memory.
- * - An atomic write (a temporary file, then a rename) makes a new file id. Thus a write of the same size in the same tick of the clock
- *   is still a change.
+ * - The stats do not show each change. The clock of a file system has ticks, and a file system can give the id of a removed file to a
+ *   new file. Thus two writes of the same size in one tick can have the same stats, also two atomic writes.
+ * - Thus an entry counts only when its read started some time after the last change of the file. A later write then has another time.
+ *   A read soon after a write reads the file again, until the write is old enough. Git has the same rule for its index.
  * - A read that sees a change during the read keeps no entry, so the next read reads the file again.
- * - A `stat` has a limit. A clock can have ticks of approximately 15 ms. Two writes in place of the same size in one tick can have
- *   the same stats. For such a file, call `forget` after the write, or from a watch of the folder.
+ * - The rule compares the clock of the computer with the clock of the file system. A network drive can have another clock. For a file
+ *   on such a drive, call `forget` after the write, or from a watch of the folder.
  * - The cache holds at most `maxBytes` of text. The entry with the oldest read goes first.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFileSync, statSync, type Stats } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 import { pathKey } from "./paths.ts";
@@ -59,22 +62,47 @@ export function cacheBytesFor(dataBytes: number, heapBytes: number = getHeapStat
 /** This function tells if two stats are of the same file with no change between them. */
 const same = (a: Stats, b: Stats): boolean => a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 
+/** The age of a change from which each later change has another time. The longest tick of a clock is approximately 16 ms, on Windows. */
+const SURE_MS = 50;
+
+/** The same age on a file system that keeps whole seconds. FAT keeps each second one. */
+const SURE_COARSE_MS = 2_100;
+
+/**
+ * This function tells if the last change of a file is old enough at the time `at`. Stats of that time then show each later change.
+ * A file system with no time of the last change gives 0 for it, and then the time of the last write counts.
+ */
+function isSure({ ctimeMs, mtimeMs }: Stats, at: number): boolean {
+  const changed = ctimeMs === 0 ? mtimeMs : ctimeMs;
+  return at - changed >= (changed % 1000 === 0 ? SURE_COARSE_MS : SURE_MS);
+}
+
 /**
  * This function gives a mark of some files: the stats of each file that `FileTextCache` compares, or `absent` for a missing file.
- * Two equal marks tell that no file changed between them, with the limit of a `stat`. Use it to keep a result that comes from many files.
+ * Two equal marks tell that no file changed between them. Use it to keep a result that comes from many files.
+ *
+ * The stats of a file soon after a write do not show each later change. A mark with such a file is thus equal to no other mark.
  */
 export function filesMark(files: readonly string[]): string {
+  const at = Date.now();
   return files
     .map((file) => {
       const stats = statSync(file, { throwIfNoEntry: false });
-      return stats === undefined ? `${file} absent` : `${file} ${stats.ino} ${stats.size} ${stats.mtimeMs} ${stats.ctimeMs}`;
+      if (stats === undefined) return `${file} absent`;
+      return `${file} ${stats.ino} ${stats.size} ${stats.mtimeMs} ${stats.ctimeMs}${isSure(stats, at) ? "" : ` ${randomUUID()}`}`;
     })
     .join("\n");
 }
 
+/** A file in memory. The value `sure` tells if its stats show each change after the read. */
+interface Entry {
+  readonly cached: CachedText;
+  readonly sure: boolean;
+}
+
 /** A cache of the text of files, with a `stat` at each read. */
 export class FileTextCache {
-  readonly #entries = new Map<string, CachedText>();
+  readonly #entries = new Map<string, Entry>();
   #limit: number;
   #bytes = 0;
   #hits = 0;
@@ -103,30 +131,37 @@ export class FileTextCache {
     this.#trim();
   }
 
-  /** This function gives the text of a file as UTF-8, with its stats. It throws the error of `node:fs`, for example for a missing file. */
+  /**
+   * This function gives the text of a file as UTF-8, with its stats. An unchanged file gives the same object again.
+   * It throws the error of `node:fs`, for example for a missing file.
+   */
   read(file: string): CachedText {
     const key = pathKey(file);
     const entry = this.#entries.get(key);
     // The entry leaves the map first. Thus an error of the read leaves no old text, and a hit goes to the end of the order.
     if (entry !== undefined) this.#drop(key, entry);
+    const at = Date.now();
     const before = statSync(file);
-    if (entry !== undefined && same(entry.stats, before)) {
+    const old = entry !== undefined && same(entry.cached.stats, before) ? entry : undefined;
+    if (old?.sure === true) {
       this.#hits += 1;
-      this.#keep(key, entry);
-      return entry;
+      this.#keep(key, old);
+      return old.cached;
     }
     this.#reads += 1;
     const text = readFileSync(file, "utf8");
     this.#readBytes += text.length;
-    const read: CachedText = { text, stats: statSync(file) };
-    if (same(before, read.stats) && text.length <= this.#limit) {
-      this.#keep(key, read);
+    const stats = statSync(file);
+    const still = same(before, stats);
+    const cached: CachedText = still && old?.cached.text === text ? old.cached : { text, stats };
+    if (still && text.length <= this.#limit) {
+      this.#keep(key, { cached, sure: isSure(stats, at) });
       this.#trim();
     }
-    return read;
+    return cached;
   }
 
-  /** This function removes the entry of a file. Call it after a write in place, or from a watch. */
+  /** This function removes the entry of a file. Call it after a write to a network drive, or from a watch. */
   forget(file: string): void {
     const key = pathKey(file);
     const entry = this.#entries.get(key);
@@ -145,14 +180,14 @@ export class FileTextCache {
     return { hits: this.#hits, reads: this.#reads, entries: this.#entries.size, bytes: this.#bytes, readBytes: this.#readBytes, evictions: this.#evictions, clears: this.#clears };
   }
 
-  #keep(key: string, entry: CachedText): void {
+  #keep(key: string, entry: Entry): void {
     this.#entries.set(key, entry);
-    this.#bytes += entry.text.length;
+    this.#bytes += entry.cached.text.length;
   }
 
-  #drop(key: string, entry: CachedText): void {
+  #drop(key: string, entry: Entry): void {
     this.#entries.delete(key);
-    this.#bytes -= entry.text.length;
+    this.#bytes -= entry.cached.text.length;
   }
 
   #trim(): void {
