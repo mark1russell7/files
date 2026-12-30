@@ -126,7 +126,9 @@ describe("findEntries", () => {
     symlinkSync(join(root, "docs"), join(root, "link"), "junction");
     expect(found(findEntries({ root, include: ["docs", "README.md", "missing", "link"] }))).toEqual(["file README.md", "directory docs", "symlink link"]);
     expect(found(findEntries({ root, include: ["*"] }))).toContain("symlink link");
-    expect(found(findEntries({ root, include: ["link/**"] }))).toEqual([]);
+    // The pattern names the link, so the walk enters it. A wildcard that finds the link does not enter it.
+    expect(found(findEntries({ root, include: ["link/*.md"] }))).toEqual(["file link/guide.md"]);
+    expect(found(findEntries({ root, include: ["*/*.md"] }))).toEqual(["file docs/guide.md"]);
   });
 });
 
@@ -168,18 +170,15 @@ describe("findFilesAsync and findEntriesAsync", () => {
     expect(await findFilesAsync(options)).toEqual([]);
   });
 
-  it("reject with the error that the sync walk throws", async () => {
-    const options: FindOptions = { root, include: ["README.md/**"] };
-    const syncError = (() => {
-      try {
-        findFiles(options);
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code;
-      }
-      return "no error";
-    })();
-    expect(syncError).toBe("ENOTDIR");
-    await expect(findFilesAsync(options)).rejects.toMatchObject({ code: syncError });
+  it("give no entry for a pattern below a file", async () => {
+    const options: FindOptions = { root, include: ["README.md/**", "README.md/x/*"] };
+    expect(findFiles(options)).toEqual([]);
+    expect(await findFilesAsync(options)).toEqual([]);
+    expect(findEntries(options)).toEqual([]);
+    expect(await findEntriesAsync(options)).toEqual([]);
+  });
+
+  it("reject with an error of the pattern", async () => {
     await expect(findFilesAsync({ root, include: ["[z-a]/**"] })).rejects.toBeInstanceOf(Error);
   });
 

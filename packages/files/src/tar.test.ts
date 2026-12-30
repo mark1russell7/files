@@ -284,13 +284,68 @@ describe("listTarEntries", () => {
     expect((await entriesOf(tar({ size: large, body: "z".repeat(258) }, { name: "b" }))).map((entry) => entry.size)).toEqual([258, 0]);
   });
 
+  it("gives an entry of the kind other for a type that it does not know, and for the label of a volume", async () => {
+    const bytes = tar({ name: "label", type: "V" }, { name: "new", type: "Z", body: "x".repeat(600) }, { name: "inode", type: "I" }, { name: "part", type: "M", body: "y" }, { name: "b" });
+    expect((await entriesOf(bytes)).map((entry) => [entry.name, entry.kind, entry.size])).toEqual([
+      ["label", "other", 0],
+      ["new", "other", 600],
+      ["inode", "other", 0],
+      ["part", "other", 1],
+      ["b", "file", 0],
+    ]);
+  });
+
+  it("refuses other bytes after one block of zeros, and takes one block at the end of the source", async () => {
+    const one = record({ name: "a" });
+    const zeros = Buffer.alloc(512);
+    expect(await errorOf(Buffer.concat([one, zeros, tar({ name: "hidden" })]))).toBe("bad-record");
+    for (const end of [[], [zeros], [zeros, zeros], [zeros, zeros, tar({ name: "later" })]]) {
+      expect((await entriesOf(Buffer.concat([one, ...end]))).map((entry) => entry.name)).toEqual(["a"]);
+    }
+  });
+
+  it("stops at a limit for headers of each type that have no body", async () => {
+    // Each source has no end, so a reader with no limit does not come back
+    const endless = async (header: Buffer, first: Buffer = header): Promise<[string, number]> => {
+      let blocks = 0;
+      function* source(): Generator<Uint8Array> {
+        yield first;
+        while (++blocks < 20_000) yield header;
+      }
+      const result = await listTarEntries(source(), { entries: 10 });
+      return [result.ok ? "ok" : result.error.kind, blocks];
+    };
+    for (const type of ["V", "Z", "0", "x", "X", "g", "L", "K"]) {
+      const [kind, blocks] = await endless(record({ name: "h", type }));
+      expect([type, kind]).toEqual([type, "limit"]);
+      expect(blocks).toBeLessThan(1100);
+    }
+    const used: Array<readonly [number, number]> = [386, 398, 410, 422, 434, 446, 458, 470].map((at) => [at, 0x30]);
+    const extension = Buffer.alloc(512);
+    for (let i = 0; i < 42; i++) extension[i * 12] = 0x30;
+    extension[504] = 1;
+    const [kind, blocks] = await endless(extension, record({ name: "s", type: "S", magic: "ustar  \0", bytes: [...used, [482, 1]] }));
+    expect(kind).toBe("limit");
+    expect(blocks).toBeLessThan(1100);
+  });
+
+  it("does not stop an archive with all its headers for each entry", async () => {
+    const one = [{ type: "x", body: pax({ mtime: "1" }) }, { name: "a" }];
+    const long = [{ type: "L", body: "long" }, { type: "K", body: "target" }, { type: "x", body: pax({ mtime: "1" }) }, { name: "l", type: "2", link: "t" }];
+    const bytes = tar(...Array.from({ length: 1000 }, () => [...one, ...long]).flat());
+    expect(await listTarEntries([bytes], { entries: 2000 })).toMatchObject({ ok: true });
+  });
+
   describe("next to node-tar, on random archives", () => {
+    /** The mode of the headers with an unknown type. No other header of these archives has it. */
+    const UNKNOWN_MODE = 0o1234;
     const name = fc.constantFrom("a", "d/", "d/b", "../x", "/abs", "ü", "", "n".repeat(100));
     const field = fc.constantFrom("path", "linkpath", "size", "mtime", "mode", "uid", "comment", "GNU.sparse.name");
     const value = fc.constantFrom("a", "d/", "0", "1", "512", "-1", "1.5", "x", "", "a\0b", "a=b", "420", "1e30");
     const header = fc.oneof(
       { weight: 4, arbitrary: fc.record({ name, type: fc.constantFrom("0", "0", "0", "5", "\0", "7"), body: fc.constantFrom("", "", "y", "z".repeat(512), "w".repeat(700)) }) },
-      { weight: 2, arbitrary: fc.record({ name, type: fc.constantFrom("1", "2", "3", "6", "D", "S", "V", "Z", "I"), link: fc.constantFrom("", "a", "/etc", "../..") }) },
+      { weight: 2, arbitrary: fc.record({ name, type: fc.constantFrom("1", "2", "3", "6", "D", "S"), link: fc.constantFrom("", "a", "/etc", "../..") }) },
+      { weight: 1, arbitrary: fc.record({ name: fc.constantFrom("a", "d/b"), type: fc.constantFrom("V", "Z", "I"), mode: fc.constant(octal(UNKNOWN_MODE, 8)) }) },
       { weight: 2, arbitrary: fc.record({ type: fc.constantFrom("x", "x", "X", "g"), body: fc.dictionary(field, value, { maxKeys: 2 }).map(pax) }) },
       { weight: 2, arbitrary: fc.record({ type: fc.constantFrom("L", "K"), body: fc.constantFrom("long", "long/", "", "long\0x", "l".repeat(600)) }) },
       { weight: 1, arbitrary: fc.record({ name, prefix: fc.constantFrom("", "p", "p".repeat(140)), magic: fc.constantFrom("ustar\x0000", "ustar  \0", "ustar 00", "\0") }) },
@@ -304,10 +359,12 @@ describe("listTarEntries", () => {
         fc.asyncProperty(fc.array(header, { minLength: 1, maxLength: 5 }), fc.boolean(), async (headers, ended) => {
           const bytes = Buffer.concat([...headers.map(record), Buffer.alloc(ended || headers.every((one) => one.body === "") ? 1024 : 0)]);
           const found = await nodeTarList(bytes);
+          // node-tar drops each type that it does not know. The mode of these headers marks their entries here.
+          const result = rows(await list(bytes));
           // node-tar gives an entry with no name when the PAX path is empty and the header has a prefix. The list refuses it.
           const expected = found?.some((row) => row[0] === "") ? undefined : found;
           if (expected !== undefined) accepted++;
-          expect(rows(await list(bytes))).toEqual(expected);
+          expect(result?.filter((row) => (row as unknown[])[3] !== UNKNOWN_MODE)).toEqual(expected);
         }),
         { numRuns: 3000 },
       );

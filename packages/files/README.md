@@ -42,7 +42,7 @@ The entry `@mark1russell7/files/archive` reads and writes the files of a ZIP arc
 import { readZipEntries } from "@mark1russell7/files/archive";
 
 const result = readZipEntries(bytes, { entryBytes: 50_000_000 });
-if (result.ok) for (const entry of result.entries) console.log(entry.name, entry.bytes.length, entry.modified);
+if (result.ok) for (const entry of result.entries) console.log(entry.kind, entry.name, entry.mode, entry.bytes.length, entry.modified);
 else console.error(result.error.kind, result.error.message);
 ```
 
@@ -50,7 +50,11 @@ else console.error(result.error.kind, result.error.message);
 - The reader does not throw on bad input. It gives an error with a kind, for example `truncated`, `crc` or `limit`.
 - Limits stop a zip bomb: the size of one entry, the size of the archive and the count of entries. The defaults are 256 MiB, 1 GiB and 65,535.
 - The reader refuses ZIP64, archives on more than one disk, encrypted entries and the other methods.
-- The reader does not give folder entries. Join a name to a folder only after a check with `isInside`.
+- Each entry has a `kind` (`file`, `directory`, `symlink` or `other`) and a `mode`: the permission bits, or `null`. The bytes of a symbolic link are its target, which is also in `linkTarget`.
+- The reader gives folder entries only with `{ folders: true }`.
+- The reader refuses an archive when its central directory has other bytes than its counted records. Other programs can extract entries from such bytes.
+- A name without the UTF-8 flag is UTF-8 when its bytes are valid UTF-8. Other names are in code page 437, the characters of DOS.
+- Examine the entries with [`findEscapes`](#the-check-before-an-extraction) before you write a file.
 - The time comes from the extended timestamp field. Without it, the reader reads the DOS time as UTC, because a DOS time has no time zone.
 
 `streamZipEntry` gives the bytes of one entry as chunks. Use it for an entry that is too large for memory. `listZipEntries` gives the records of the entries without their bytes.
@@ -78,7 +82,7 @@ else {
 - A `break` stops the inflater and releases it. Each loop over `chunks` starts a new stream.
 - The limit of the entry stops a zip bomb. The default limits are 2 GiB and 65,535 entries.
 
-`writeZipEntries` writes a ZIP archive of entries. Each entry has a name, its bytes, an optional time of change and the method 8 (deflate) or 0 (stored).
+`writeZipEntries` writes a ZIP archive of entries. Each entry has a name, its bytes, an optional time of change and the method 8 (deflate) or 0 (stored). It can also have a kind and a mode.
 
 ```ts
 import { readZipEntries, writeZipEntries } from "@mark1russell7/files/archive";
@@ -107,9 +111,34 @@ else console.error(result.error.kind, result.error.message);
 - The function reads ustar headers, PAX headers and the long names of GNU tar. The gzip magic selects the inflater.
 - It skips the bodies, so memory does not hold the archive. A limit stops the list before the body of the entry.
 - It does not throw on bad input. It gives an error with a kind, for example `truncated`, `bad-record` or `limit`. Only an error of the source rejects the promise.
+- It gives an entry with the kind `other` for each type that it does not know, and for the label of a volume. Some tar programs extract such an entry as a file.
+- The limit of the entries also limits the headers that are not entries, for example headers with no body.
+- It refuses other bytes after one block of zeros, because tar programs do not agree on the end of such an archive.
 - It refuses a header that two tar programs read in two ways, for example a link with a body. A check of the list then holds for the program that extracts.
 - An archive with only zero bytes is an archive with no entries.
-- The names and the link targets are as the archive has them. Examine each one with `isInside` before you write a file.
+- The names and the link targets are as the archive has them. Examine the entries with [`findEscapes`](#the-check-before-an-extraction) before you write a file.
+
+## The check before an extraction
+
+`findEscapes` decides if a set of entries stays inside a folder, with the links of the set. It takes the entries of `readZipEntries` or of `listTarEntries`. An empty list tells that the set stays inside.
+
+```ts
+import { findEscapes, listTarEntries } from "@mark1russell7/files/archive";
+
+const result = await listTarEntries(source);
+if (!result.ok) throw new Error(result.error.message);
+const escapes = findEscapes(result.entries);
+for (const { entry, reason, message } of escapes) console.error(entry.name, reason, message);
+if (escapes.length > 0) throw new Error("The archive writes out of its folder.");
+```
+
+- Give all the entries in one call, because a link changes the place of the entries below it. `isInside` knows no links, so it is not sufficient for an archive.
+- Each finding has a reason of `ESCAPE_REASONS`: `zero-byte`, `absolute`, `parent`, `base`, `no-target`, `target` or `through-link`.
+- The result holds for each order of the entries. It applies the path rules of Windows and of the other systems, and it ignores the case.
+- The reason `through-link` is strict: the place of the link depends on a different link, and the set can be harmless.
+- The check reads no disk. Extract to an empty folder, because the check does not know the links that a folder already has.
+- The records of `listZipEntries` have no link targets, so the check reports each link with `no-target`. Use `readZipEntries` for an archive with links.
+- The check does not examine the kind. Do not write an entry with the kind `other` as a file.
 
 ## Glob patterns
 
@@ -279,7 +308,7 @@ A test reads the module graph of each entry for a browser: `./url-path`, `./glob
 
 ## File walks
 
-`findFiles` gives the sorted absolute paths of the files that match the include patterns and no ignore pattern. It does not enter `node_modules` or `.git`. A named file that exists is always in the result.
+`findFiles` gives the sorted absolute paths of the files that match the include patterns and no ignore pattern. By default, it does not enter `node_modules` or `.git`. It does not follow the links that it finds.
 
 ```ts
 import { findFiles } from "@mark1russell7/files";
@@ -291,7 +320,15 @@ const files = findFiles({
 });
 ```
 
-`findEntries` takes the same options. It also gives the folders, the links and the other entries that match. It does not enter a folder that an ignore pattern matches. A pattern `x/**` also gives the folder `x`.
+The patterns have these rules:
+
+- A file that a pattern names is always in the result. The ignore patterns do not apply to it.
+- A name can have a bracket or a brace, for example `app/[slug]/page.tsx`. The walk gives that file, and also each file that the pattern matches.
+- In a pattern with a wildcard, write `[[]` for the character `[` and `[{]` for `{`. For example, `app/[[]slug]/*.tsx` matches `app/[slug]/page.tsx`.
+- The walk always enters the folder that a pattern names, for example `node_modules/a` of `node_modules/a/*.js`. The folder can be a link, a skipped name or an ignored folder.
+- The walk does not enter a folder below it when `skip` has its name or when an ignore pattern matches it.
+
+`findEntries` takes the same options. It also gives the folders, the links and the other entries that match. A pattern `x/**` also gives the folder `x`. `findFiles` gives the files of `findEntries`, and each link to a file that a pattern names.
 
 ```ts
 import { findEntries } from "@mark1russell7/files";
@@ -310,7 +347,32 @@ import { findEntriesAsync } from "@mark1russell7/files";
 const entries = await findEntriesAsync({ root: process.cwd(), include: ["src/**"] });
 ```
 
-`walk` gives an entry for each name and for each file and folder below it. It gives a folder before its contents and the contents in the order of their names. It does not follow a link.
+A walk leaves out some paths. The option `onLeftOut` tells each one, with the reason. Use it when a gap is a fault, for example in a backup.
+
+```ts
+import { findFiles, type LeftOut } from "@mark1russell7/files";
+
+const leftOut: LeftOut[] = [];
+const all = findFiles({ root: "/work", include: ["**/*"], skip: [], onLeftOut: (one) => leftOut.push(one) });
+leftOut; // [{ path: "/work/current", reason: "link", kind: "symlink" }, { path: "/work/key", reason: "unreadable", kind: "directory", code: "EACCES" }]
+```
+
+| Reason | The path |
+| --- | --- |
+| `skipped` | A folder whose name is in `skip` |
+| `ignored` | A path that an ignore pattern matches, or that `exclude` of `walk` has |
+| `link` | A link that `findFiles` does not give, or a link to a folder that the pattern does not match |
+| `kind` | A socket, a device, a folder that a pattern of `findFiles` names, or a file in the place of a folder |
+| `missing` | A path that a pattern names and that does not exist, or a folder that went away during the walk |
+| `unreadable` | A path that the system does not let the walk read. The field `code` has the code of the error. |
+
+- A folder that the walk did not enter is one entry of the list. The paths below it are not in the list.
+- An entry that no include pattern matches is not in the list.
+- With two patterns, one can enter a folder that the other skipped. The folder is then in the list, because the result can miss files of the other pattern.
+- With `onLeftOut`, a folder that is not readable does not end the walk. Without it, the walk throws the error, because nothing else tells the gap.
+- A folder that goes away during the walk has no entries, with the option and without it.
+
+`walk` gives an entry for each name and for each file and folder below it. It gives a folder before its contents and the contents in the order of their names. It does not follow a link. It has the option `onLeftOut` too.
 
 ```ts
 import { walk } from "@mark1russell7/files";
