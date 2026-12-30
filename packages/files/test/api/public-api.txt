@@ -6,11 +6,15 @@
 
 ## . (build/index.d.ts): names
 
+type EntryKind: .#EntryKind
 FILE_MODE_FORM: .#FILE_MODE_FORM
 type FindOptions: .#FindOptions
 type FoundEntry: .#FoundEntry
 type GlobOptions: .#GlobOptions
 type IgnoreRule: .#IgnoreRule
+LEFT_OUT_REASONS: .#LEFT_OUT_REASONS
+type LeftOut: .#LeftOut
+type LeftOutReason: .#LeftOutReason
 SKIPPED_FOLDERS: .#SKIPPED_FOLDERS
 type WalkEntry: .#WalkEntry
 type WalkOptions: .#WalkOptions
@@ -47,14 +51,20 @@ withoutEndSlash: .#withoutEndSlash
 
 ARCHIVE_ERROR_KINDS: ./archive#ARCHIVE_ERROR_KINDS
 ArchiveEntry: ./archive#ArchiveEntry
+ArchiveEntryKind: ./archive#ArchiveEntryKind
 ArchiveError: ./archive#ArchiveError
 ArchiveErrorKind: ./archive#ArchiveErrorKind
+type ArchiveEscape: ./archive#ArchiveEscape
 ArchiveLimits: ./archive#ArchiveLimits
+ArchiveOptions: ./archive#ArchiveOptions
 ArchiveResult: ./archive#ArchiveResult
 ArchiveStreamError: ./archive#ArchiveStreamError
 DEFAULT_ARCHIVE_LIMITS: ./archive#DEFAULT_ARCHIVE_LIMITS
 DEFAULT_TAR_LIMITS: ./archive#DEFAULT_TAR_LIMITS
 DEFAULT_ZIP_STREAM_LIMITS: ./archive#DEFAULT_ZIP_STREAM_LIMITS
+ESCAPE_REASONS: ./archive#ESCAPE_REASONS
+type EscapeEntry: ./archive#EscapeEntry
+type EscapeReason: ./archive#EscapeReason
 TAR_ERROR_KINDS: ./archive#TAR_ERROR_KINDS
 type TarEntryInfo: ./archive#TarEntryInfo
 type TarEntryKind: ./archive#TarEntryKind
@@ -69,6 +79,7 @@ ZipStreamLimits: ./archive#ZipStreamLimits
 ZipStreamResult: ./archive#ZipStreamResult
 ZipWriteEntry: ./archive#ZipWriteEntry
 crc32: ./archive#crc32
+findEscapes: ./archive#findEscapes
 listTarEntries: ./archive#listTarEntries
 listZipEntries: ./archive#listZipEntries
 readZipEntries: ./archive#readZipEntries
@@ -125,6 +136,9 @@ withoutEndSlash: .#withoutEndSlash
 
 ## Declarations
 
+### .#EntryKind
+export type EntryKind = "file" | "directory" | "symlink" | "other";
+
 ### .#FILE_MODE_FORM
 export declare const FILE_MODE_FORM: RegExp;
 
@@ -136,12 +150,13 @@ export interface FindOptions {
   readonly ignoreRoot?: string | undefined;
   readonly skip?: readonly string[] | undefined;
   readonly dot?: boolean | undefined;
+  readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
 }
 
 ### .#FoundEntry
 export interface FoundEntry {
   readonly path: string;
-  readonly kind: "file" | "directory" | "symlink" | "other";
+  readonly kind: EntryKind;
 }
 
 ### .#GlobOptions
@@ -159,6 +174,20 @@ export interface IgnoreRule {
   readonly base: string;
 }
 
+### .#LEFT_OUT_REASONS
+export declare const LEFT_OUT_REASONS: readonly ["skipped", "ignored", "link", "kind", "missing", "unreadable"];
+
+### .#LeftOut
+export interface LeftOut {
+  readonly path: string;
+  readonly reason: LeftOutReason;
+  readonly kind: EntryKind | null;
+  readonly code?: string;
+}
+
+### .#LeftOutReason
+export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
+
 ### .#SKIPPED_FOLDERS
 export declare const SKIPPED_FOLDERS: readonly string[];
 
@@ -166,13 +195,14 @@ export declare const SKIPPED_FOLDERS: readonly string[];
 export interface WalkEntry {
   readonly name: string;
   readonly path: string;
-  readonly kind: "file" | "directory" | "symlink" | "other";
+  readonly kind: EntryKind;
   readonly stats: Stats;
 }
 
 ### .#WalkOptions
 export interface WalkOptions {
   readonly exclude?: ReadonlySet<string> | undefined;
+  readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
 }
 
 ### .#compileIgnore
@@ -265,9 +295,15 @@ export declare const ARCHIVE_ERROR_KINDS: readonly ["not-zip", "truncated", "bad
 ### ./archive#ArchiveEntry
 export interface ArchiveEntry {
   readonly name: string;
+  readonly kind: ArchiveEntryKind;
+  readonly mode: number | null;
+  readonly linkTarget: string | null;
   readonly bytes: Uint8Array;
   readonly modified: Date | null;
 }
+
+### ./archive#ArchiveEntryKind
+export type ArchiveEntryKind = "file" | "directory" | "symlink" | "other";
 
 ### ./archive#ArchiveError
 export interface ArchiveError {
@@ -279,11 +315,23 @@ export interface ArchiveError {
 ### ./archive#ArchiveErrorKind
 export type ArchiveErrorKind = (typeof ARCHIVE_ERROR_KINDS)[number];
 
+### ./archive#ArchiveEscape
+export interface ArchiveEscape<Entry extends EscapeEntry = EscapeEntry> {
+  readonly entry: Entry;
+  readonly reason: EscapeReason;
+  readonly message: string;
+}
+
 ### ./archive#ArchiveLimits
 export interface ArchiveLimits {
   readonly entryBytes?: number | undefined;
   readonly totalBytes?: number | undefined;
   readonly entries?: number | undefined;
+}
+
+### ./archive#ArchiveOptions
+export interface ArchiveOptions extends ArchiveLimits {
+  readonly folders?: boolean | undefined;
 }
 
 ### ./archive#ArchiveResult
@@ -319,6 +367,19 @@ export declare const DEFAULT_ZIP_STREAM_LIMITS: {
   readonly entryBytes: number;
   readonly entries: number;
 };
+
+### ./archive#ESCAPE_REASONS
+export declare const ESCAPE_REASONS: readonly ["zero-byte", "absolute", "parent", "base", "no-target", "target", "through-link"];
+
+### ./archive#EscapeEntry
+export interface EscapeEntry {
+  readonly name: string;
+  readonly kind: TarEntryKind;
+  readonly linkTarget?: string | null | undefined;
+}
+
+### ./archive#EscapeReason
+export type EscapeReason = (typeof ESCAPE_REASONS)[number];
 
 ### ./archive#TAR_ERROR_KINDS
 export declare const TAR_ERROR_KINDS: readonly ["not-tar", "truncated", "bad-record", "limit", "gunzip"];
@@ -364,6 +425,8 @@ export type TarListResult = {
 ### ./archive#ZipEntryInfo
 export interface ZipEntryInfo {
   readonly name: string;
+  readonly kind: ArchiveEntryKind;
+  readonly mode: number | null;
   readonly method: 0 | 8;
   readonly crc: number;
   readonly compressedSize: number;
@@ -407,6 +470,8 @@ export type ZipStreamResult = {
 ### ./archive#ZipWriteEntry
 export interface ZipWriteEntry {
   readonly name: string;
+  readonly kind?: ArchiveEntryKind;
+  readonly mode?: number | null;
   readonly bytes: Uint8Array;
   readonly modified?: Date | null;
   readonly method?: 0 | 8;
@@ -415,14 +480,17 @@ export interface ZipWriteEntry {
 ### ./archive#crc32
 export declare function crc32(bytes: Uint8Array): number;
 
+### ./archive#findEscapes
+export declare function findEscapes<Entry extends EscapeEntry>(entries: readonly Entry[]): Array<ArchiveEscape<Entry>>;
+
 ### ./archive#listTarEntries
 export declare function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits?: TarLimits): Promise<TarListResult>;
 
 ### ./archive#listZipEntries
-export declare function listZipEntries(bytes: Uint8Array, limits?: Pick<ArchiveLimits, "entries">): ZipListResult;
+export declare function listZipEntries(bytes: Uint8Array, limits?: Pick<ArchiveOptions, "entries" | "folders">): ZipListResult;
 
 ### ./archive#readZipEntries
-export declare function readZipEntries(bytes: Uint8Array, limits?: ArchiveLimits): ArchiveResult;
+export declare function readZipEntries(bytes: Uint8Array, limits?: ArchiveOptions): ArchiveResult;
 
 ### ./archive#streamZipEntry
 export declare function streamZipEntry(bytes: Uint8Array, name: string, limits?: ZipStreamLimits): ZipStreamResult;
