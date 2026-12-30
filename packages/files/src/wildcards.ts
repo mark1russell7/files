@@ -10,12 +10,19 @@
  * names, because a number changes when the expression becomes a part of a longer one.
  */
 
+/** The limit of the wildcards of one expression. The engine refuses an expression with some thousands more. */
+const MAX_WILDCARDS = 4096;
+
 /** The names of the groups of one expression. */
 export class GroupNames {
   #next = 0;
 
-  /** This function gives a name that the expression does not have yet. */
+  /**
+   * This function gives a name that the expression does not have yet.
+   * @throws RangeError when the expression has more than `MAX_WILDCARDS` names.
+   */
   next(): string {
+    if (this.#next >= MAX_WILDCARDS) throw new RangeError(`A pattern gives an expression with more than ${MAX_WILDCARDS} wildcards.`);
     return `n${this.#next++}`;
   }
 }

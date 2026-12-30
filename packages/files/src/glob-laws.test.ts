@@ -118,6 +118,10 @@ describe("the groups of a glob", () => {
   it("have a limit, because each group multiplies the count of the patterns", () => {
     expect(matchesGlob("abababababab*", `${"{a,b}".repeat(11)}*`)).toBe(true);
     expect(() => globToRegExp("{a,b}".repeat(40))).toThrow(RangeError);
+    expect(globToRegExp("{a,b/}".repeat(12)).test("a".repeat(12))).toBe(true);
+    expect(() => globToRegExp(`{a,b/,c}${"{a,b/}".repeat(11)}`)).toThrow(/more than 4096 patterns/);
+    expect(globToRegExp("{a,b}*".repeat(9)).test("ab".repeat(5))).toBe(true);
+    expect(() => globToRegExp("{a,b}*".repeat(12))).toThrow(new RangeError("A pattern gives an expression with more than 4096 wildcards."));
     expect(() => globToRegExp("{a,b}*".repeat(40))).toThrow(/more than 4096 patterns/);
     // A long list of names is not a product of groups
     expect(matchesGlob("n8999.ts", `{${Array.from({ length: 9000 }, (_, index) => `n${index}`).join(",")}}.ts`)).toBe(true);
@@ -144,13 +148,16 @@ describe("the folders that a pattern needs", () => {
 });
 
 describe("the time of a match", () => {
-  /** The limit for one match. A match takes less than some milliseconds. A match that goes back takes hours, and the limit stops it. */
+  /**
+   * The limit for one match. A match takes some milliseconds. With a time that grows with the square of the length, a match of the length
+   * `long` takes some minutes, and the limit stops it.
+   */
   const LIMIT_MS = 5_000;
 
   /** This function starts a match that the limit can stop. A test that only reads the clock after the match does not end. */
   const test = (regex: RegExp, name: string): boolean => runInNewContext("regex.test(name)", { regex, name }, { timeout: LIMIT_MS }) as boolean;
 
-  const long = 20_000;
+  const long = 400_000;
 
   it("does not grow with a power of the length for a name that almost matches", () => {
     const cases: Array<[glob: string, path: string]> = [

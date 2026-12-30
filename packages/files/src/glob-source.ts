@@ -103,7 +103,6 @@ function expandGroups(glob: string, slash: boolean): string[] {
   if (!glob.includes("{")) return [normalize(glob)];
   const done: string[] = [];
   const waiting = [{ pattern: normalize(glob), from: 0 }];
-  let made = 0;
   for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
     const { pattern, from } = next;
     const group = nextGroup(pattern, from, slash);
@@ -111,8 +110,8 @@ function expandGroups(glob: string, slash: boolean): string[] {
       done.push(normalize(pattern));
       continue;
     }
-    made += group.alternatives.length;
-    if (made > MAX_PATTERNS) throw new RangeError(`The groups of a glob give more than ${MAX_PATTERNS} patterns: ${glob.slice(0, 80)}`);
+    // Each pattern that waits gives one pattern or more, so the walk stops before it makes them
+    if (done.length + waiting.length + group.alternatives.length > MAX_PATTERNS) throw new RangeError(`The groups of a glob give more than ${MAX_PATTERNS} patterns: ${glob.slice(0, 80)}`);
     const start = pattern.slice(0, group.open);
     const rest = pattern.slice(group.close + 1);
     for (const one of group.alternatives) waiting.push({ pattern: start + one + rest, from: group.open });

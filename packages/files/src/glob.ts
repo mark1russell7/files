@@ -43,7 +43,7 @@ export function isGlob(pattern: string): boolean {
 /**
  * This function gives a regular expression that matches a whole relative path with `/` for `glob`. The time of a match is in proportion
  * to the length of the path.
- * @throws RangeError when the groups of the glob give more than 4,096 patterns.
+ * @throws RangeError when the groups of the glob give more than 4,096 patterns, or patterns with more than 4,096 wildcards.
  */
 export function globToRegExp(glob: string, options: GlobOptions = {}): RegExp {
   return pathExpression(glob, { dot: options.dot ?? true, slash: options.slash ?? false });

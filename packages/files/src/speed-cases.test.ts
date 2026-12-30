@@ -17,6 +17,7 @@ describe("the cases of the speed gate", () => {
     expect(second?.hash).toBe(first?.hash);
     const result = first?.run();
     // The results that are not empty: a count above zero, a list of the counts above zero, or a list of names
+    if (Array.isArray(result)) expect(result).not.toContain(0);
     expect([0, "[]", "{}"]).not.toContain(typeof result === "number" ? result : canonicalJson(Array.isArray(result) ? result.map(String) : result));
     if (!id.startsWith("compile")) expect(sha256Hex(canonicalJson(first?.run()))).toBe(first?.hash);
     expect(Object.keys(CASES)).toContain(id);
