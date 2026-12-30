@@ -300,6 +300,8 @@ const entries = findEntries({ root: process.cwd(), include: ["src/**"], ignore: 
 entries[0]; // { path: "/work/src", kind: "directory" }
 ```
 
+The walk reads only the folders that a pattern needs. For `*.json` it reads the root and no other folder. With more than one pattern, it reads each folder one time.
+
 `findFilesAsync` and `findEntriesAsync` give the same results with `node:fs/promises`. Use them in a server: the walk does not block the event loop.
 
 ```ts

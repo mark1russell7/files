@@ -9,3 +9,4 @@ The ignore rules, the globs and the text cache agree with git and with the disk.
 - The time of a match of a glob or of an ignore rule grows with the length of the path. A pattern with many wildcards took a time with a power of the length.
 - `FileTextCache` gives no old text after two writes of one size in one tick of the clock, and `filesMark` gives no equal mark for them. A file with a change in the last 50 ms is read again, or 2.1 seconds on a file system with whole seconds.
 - `matchesGlob` keeps the last 100 globs, so a call in a loop does not make the expression again.
+- `findFiles` and `findEntries` read only the folders that can have a match: `*.json` reads the root only. With more than one include pattern, they read each folder one time.

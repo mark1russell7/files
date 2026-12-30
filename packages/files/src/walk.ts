@@ -6,6 +6,7 @@
 import { existsSync, lstatSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { folderExpression } from "./glob-source.ts";
 import { globBase, globToRegExp, isGlob } from "./glob.ts";
 import { toPosix } from "./paths.ts";
 import { runAsync, runSync } from "./steps.ts";
@@ -43,9 +44,17 @@ type Request =
 /** The steps of a walk. The generator yields each request and gets its answer. At the end, it gives the result. */
 type Steps<T> = Generator<Request, T, unknown>;
 
-/** This step gives the entries of a folder. */
-function* readFolder(path: string): Steps<Dirent[]> {
-  return (yield { op: "readdir", path }) as Dirent[];
+/**
+ * This function gives the step that reads a folder for the include patterns of one walk. With more than one pattern, the step keeps
+ * the entries, so the walk reads each folder one time.
+ */
+function folderReader(include: readonly string[]): (path: string) => Steps<Dirent[]> {
+  const kept = include.length > 1 ? new Map<string, Dirent[]>() : undefined;
+  return function* (path) {
+    const entries = kept?.get(path) ?? ((yield { op: "readdir", path }) as Dirent[]);
+    kept?.set(path, entries);
+    return entries;
+  };
 }
 
 /** This step gives the `lstat` result of a path, or `undefined` when no entry is at the path. */
@@ -120,12 +129,12 @@ function prepare(options: FindOptions) {
     const relativePath = toPosix(relative(ignoreRoot, path)) + suffix;
     return ignore.some((pattern) => pattern.test(relativePath));
   };
-  return { root, skip: new Set(options.skip ?? SKIPPED_FOLDERS), glob, isIgnored };
+  return { root, skip: new Set(options.skip ?? SKIPPED_FOLDERS), glob, isIgnored, readFolder: folderReader(options.include) };
 }
 
 /** The steps of `findFiles` and `findFilesAsync`. */
 function* findFilesSteps(options: FindOptions): Steps<string[]> {
-  const { root, skip, glob, isIgnored } = prepare(options);
+  const { root, skip, glob, isIgnored, readFolder } = prepare(options);
   const found = new Set<string>();
 
   for (const pattern of options.include) {
@@ -136,6 +145,8 @@ function* findFilesSteps(options: FindOptions): Steps<string[]> {
       continue;
     }
     const matcher = globToRegExp(normalized, glob);
+    // The walk does not read a folder that can have no match below it
+    const needed = folderExpression(normalized, glob.dot);
     const base = resolve(root, globBase(normalized));
     if (!(yield* existsAt(base))) continue;
     function* visit(folder: string): Steps<void> {
@@ -143,7 +154,7 @@ function* findFilesSteps(options: FindOptions): Steps<string[]> {
         const path = join(folder, entry.name);
         if (entry.isDirectory()) {
           // A pattern "**/dist/**" matches the files of a folder, so the test also adds a "/" to the folder
-          if (skip.has(entry.name) || isIgnored(path) || isIgnored(path, "/")) continue;
+          if (skip.has(entry.name) || !needed.test(toPosix(relative(root, path))) || isIgnored(path) || isIgnored(path, "/")) continue;
           yield* visit(path);
         } else if (entry.isFile() && matcher.test(toPosix(relative(root, path))) && !isIgnored(path)) {
           found.add(path);
@@ -190,7 +201,7 @@ function kindOf(entry: { isSymbolicLink(): boolean; isDirectory(): boolean; isFi
 
 /** The steps of `findEntries` and `findEntriesAsync`. */
 function* findEntriesSteps(options: FindOptions): Steps<FoundEntry[]> {
-  const { root, skip, glob, isIgnored } = prepare(options);
+  const { root, skip, glob, isIgnored, readFolder } = prepare(options);
   const found = new Map<string, FoundEntry>();
 
   for (const pattern of options.include) {
@@ -202,6 +213,8 @@ function* findEntriesSteps(options: FindOptions): Steps<FoundEntry[]> {
       continue;
     }
     const matcher = globToRegExp(normalized, glob);
+    // The walk does not read a folder that can have no match below it
+    const needed = folderExpression(normalized, glob.dot);
     const matches = (path: string): boolean => matcher.test(toPosix(relative(root, path)));
     // A folder is not entered when it is skipped or ignored. "**/dist/**" matches "dist/", so the test also adds a "/".
     const pruned = (path: string, name: string): boolean => skip.has(name) || isIgnored(path) || isIgnored(path, "/");
@@ -212,7 +225,7 @@ function* findEntriesSteps(options: FindOptions): Steps<FoundEntry[]> {
         if (kind === "directory") {
           if (pruned(path, entry.name)) continue;
           if (matches(path)) found.set(path, { path, kind });
-          yield* visit(path);
+          if (needed.test(toPosix(relative(root, path)))) yield* visit(path);
         } else if (matches(path) && !isIgnored(path)) {
           found.set(path, { path, kind });
         }
