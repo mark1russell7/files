@@ -271,7 +271,7 @@ A test reads the module graph of each entry for a browser: `./url-path`, `./glob
 
 ## File walks
 
-`findFiles` gives the sorted absolute paths of the files that match the include patterns and no ignore pattern. It does not enter `node_modules` or `.git`. A named file that exists is always in the result.
+`findFiles` gives the sorted absolute paths of the files that match the include patterns and no ignore pattern. By default, it does not enter `node_modules` or `.git`. It does not follow the links that it finds.
 
 ```ts
 import { findFiles } from "@mark1russell7/files";
@@ -283,7 +283,15 @@ const files = findFiles({
 });
 ```
 
-`findEntries` takes the same options. It also gives the folders, the links and the other entries that match. It does not enter a folder that an ignore pattern matches. A pattern `x/**` also gives the folder `x`.
+The patterns have these rules:
+
+- A file that a pattern names is always in the result. The ignore patterns do not apply to it.
+- A name can have a bracket or a brace, for example `app/[slug]/page.tsx`. The walk gives that file, and also each file that the pattern matches.
+- In a pattern with a wildcard, write `[[]` for the character `[` and `[{]` for `{`. For example, `app/[[]slug]/*.tsx` matches `app/[slug]/page.tsx`.
+- The walk always enters the folder that a pattern names, for example `node_modules/a` of `node_modules/a/*.js`. The folder can be a link, a skipped name or an ignored folder.
+- The walk does not enter a folder below it when `skip` has its name or when an ignore pattern matches it.
+
+`findEntries` takes the same options. It also gives the folders, the links and the other entries that match. A pattern `x/**` also gives the folder `x`. `findFiles` gives the files of `findEntries`, and each link to a file that a pattern names.
 
 ```ts
 import { findEntries } from "@mark1russell7/files";
@@ -300,7 +308,31 @@ import { findEntriesAsync } from "@mark1russell7/files";
 const entries = await findEntriesAsync({ root: process.cwd(), include: ["src/**"] });
 ```
 
-`walk` gives an entry for each name and for each file and folder below it. It gives a folder before its contents and the contents in the order of their names. It does not follow a link.
+A walk leaves out some paths. The option `onLeftOut` tells each one, with the reason. Use it when a gap is a fault, for example in a backup.
+
+```ts
+import { findFiles, type LeftOut } from "@mark1russell7/files";
+
+const leftOut: LeftOut[] = [];
+const all = findFiles({ root: "/work", include: ["**/*"], skip: [], onLeftOut: (one) => leftOut.push(one) });
+leftOut; // [{ path: "/work/current", reason: "link", kind: "symlink" }, { path: "/work/key", reason: "unreadable", kind: "directory", code: "EACCES" }]
+```
+
+| Reason | The path |
+| --- | --- |
+| `skipped` | A folder whose name is in `skip` |
+| `ignored` | A path that an ignore pattern matches, or that `exclude` of `walk` has |
+| `link` | A link that `findFiles` does not give, or a link to a folder that the pattern does not match |
+| `kind` | A socket, a device, a folder that a pattern of `findFiles` names, or a file in the place of a folder |
+| `missing` | A path that a pattern names and that does not exist, or a folder that went away during the walk |
+| `unreadable` | A path that the system does not let the walk read. The field `code` has the code of the error. |
+
+- A folder that the walk did not enter is one entry of the list. The paths below it are not in the list.
+- An entry that no include pattern matches is not in the list.
+- With `onLeftOut`, a folder that is not readable does not end the walk. Without it, the walk throws the error, because nothing else tells the gap.
+- A folder that goes away during the walk has no entries, with the option and without it.
+
+`walk` gives an entry for each name and for each file and folder below it. It gives a folder before its contents and the contents in the order of their names. It does not follow a link. It has the option `onLeftOut` too.
 
 ```ts
 import { walk } from "@mark1russell7/files";

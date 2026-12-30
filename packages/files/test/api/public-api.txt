@@ -6,11 +6,15 @@
 
 ## . (build/index.d.ts): names
 
+type EntryKind: .#EntryKind
 FILE_MODE_FORM: .#FILE_MODE_FORM
 type FindOptions: .#FindOptions
 type FoundEntry: .#FoundEntry
 type GlobOptions: .#GlobOptions
 type IgnoreRule: .#IgnoreRule
+LEFT_OUT_REASONS: .#LEFT_OUT_REASONS
+type LeftOut: .#LeftOut
+type LeftOutReason: .#LeftOutReason
 SKIPPED_FOLDERS: .#SKIPPED_FOLDERS
 type WalkEntry: .#WalkEntry
 type WalkOptions: .#WalkOptions
@@ -125,6 +129,9 @@ withoutEndSlash: .#withoutEndSlash
 
 ## Declarations
 
+### .#EntryKind
+export type EntryKind = "file" | "directory" | "symlink" | "other";
+
 ### .#FILE_MODE_FORM
 export declare const FILE_MODE_FORM: RegExp;
 
@@ -136,12 +143,13 @@ export interface FindOptions {
   readonly ignoreRoot?: string | undefined;
   readonly skip?: readonly string[] | undefined;
   readonly dot?: boolean | undefined;
+  readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
 }
 
 ### .#FoundEntry
 export interface FoundEntry {
   readonly path: string;
-  readonly kind: "file" | "directory" | "symlink" | "other";
+  readonly kind: EntryKind;
 }
 
 ### .#GlobOptions
@@ -159,6 +167,20 @@ export interface IgnoreRule {
   readonly base: string;
 }
 
+### .#LEFT_OUT_REASONS
+export declare const LEFT_OUT_REASONS: readonly ["skipped", "ignored", "link", "kind", "missing", "unreadable"];
+
+### .#LeftOut
+export interface LeftOut {
+  readonly path: string;
+  readonly reason: LeftOutReason;
+  readonly kind: EntryKind | null;
+  readonly code?: string;
+}
+
+### .#LeftOutReason
+export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
+
 ### .#SKIPPED_FOLDERS
 export declare const SKIPPED_FOLDERS: readonly string[];
 
@@ -166,13 +188,14 @@ export declare const SKIPPED_FOLDERS: readonly string[];
 export interface WalkEntry {
   readonly name: string;
   readonly path: string;
-  readonly kind: "file" | "directory" | "symlink" | "other";
+  readonly kind: EntryKind;
   readonly stats: Stats;
 }
 
 ### .#WalkOptions
 export interface WalkOptions {
   readonly exclude?: ReadonlySet<string> | undefined;
+  readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
 }
 
 ### .#compileIgnore
