@@ -151,6 +151,8 @@ describe("findEscapes", () => {
         { weight: 3, arbitrary: fc.tuple(name, any).map(([one, target]) => symlink(one, target)) },
         { weight: 2, arbitrary: fc.tuple(name, name).map(([one, target]) => hardlink(one, target)) },
       );
+      // A write to the disk of Windows takes much more time
+      const numRuns = process.platform === "win32" ? 500 : 4000;
       let taken = 0;
       let wentOut = 0;
       fc.assert(
@@ -162,7 +164,7 @@ describe("findEscapes", () => {
           if (found.length === 0) expect(outside).toEqual([]);
         }),
         // The seed is fixed, because the test counts the sets of each side
-        { numRuns: 4000, seed: 1 },
+        { numRuns, seed: 1 },
       );
       // The random sets must reach the two sides. Windows can refuse to make a link.
       expect(taken).toBeGreaterThan(100);

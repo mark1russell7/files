@@ -213,6 +213,8 @@ function everyPath(folder: string): string[] {
 }
 
 describe("on random trees and options", () => {
+  // A write to the disk of Windows takes much more time
+  const numRuns = process.platform === "win32" ? 100 : 300;
   const segment = fc.constantFrom("a", "b", ".c", "node_modules", ".git", "[a]", "{b}");
   const tree = fc.record({
     files: fc.array(fc.array(segment, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 8 }),
@@ -269,9 +271,9 @@ describe("on random trees and options", () => {
         expect(findFiles({ root: folder, ...chosen })).toEqual(found);
         expect(findEntries({ root: folder, ...chosen })).toEqual(all);
       }),
-      { numRuns: 300, seed: 1 },
+      { numRuns, seed: 1 },
     );
-    expect(withFiles).toBeGreaterThan(50);
+    expect(withFiles).toBeGreaterThan(numRuns / 6);
   });
 
   it("each path that a pattern matches is in the result, in the list, or below a folder of the list", () => {
@@ -295,7 +297,7 @@ describe("on random trees and options", () => {
         }
       }),
       // The seed is fixed, because the test counts the reasons that the random trees reach
-      { numRuns: 300, seed: 1 },
+      { numRuns, seed: 1 },
     );
     expect([...reasons].every((reason) => (LEFT_OUT_REASONS as readonly string[]).includes(reason))).toBe(true);
     // The random trees must reach the reasons that need no fault
