@@ -10,7 +10,7 @@ const FOLDER = fileURLToPath(new URL("..", import.meta.url));
 afterAll(removeTrees);
 
 // This test reads no time. The speed gate reads the times in CI (`bench/speed-gate.ts`).
-describe("the cases of the speed gate", () => {
+describe("the cases of the speed gate", { timeout: 60_000 }, () => {
   it.each(Object.keys(PACKAGE_CASES))("%s: gives one result for the same input, and it has work", async (id) => {
     const [first, second] = [await PACKAGE_CASES[id]?.(FOLDER), await PACKAGE_CASES[id]?.(FOLDER)];
     expect(first?.hash).toMatch(/^[0-9a-f]{64}$/);

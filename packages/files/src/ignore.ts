@@ -79,8 +79,6 @@ const ANY_FOLDER = "(?:[^/]*/)";
 /** This function translates one glob of git (wildmatch with the path flag) to the source of a regular expression, or `null`. */
 function globSource(glob: string): string | null {
   const names = new GroupNames();
-  // git compares the text before the first special character by itself. Then `**` just after that text is at the start of the rest.
-  const special = glob.search(/[*?[\\]/);
   const blocks: string[] = [];
   let block = "";
   let texts = [""];
@@ -94,7 +92,8 @@ function globSource(glob: string): string | null {
     if (char === "*") {
       const first = at;
       while (glob[at + 1] === "*") at += 1;
-      const before = first === special || glob[first - 1] === "/";
+      // An older git, for example 2.47, reads the `**` of `a**/b` as folders. Its documentation says that these stars are one `*`.
+      const before = first === 0 || glob[first - 1] === "/";
       const next = glob[at + 1];
       const escapedSlash = next === "\\" && glob[at + 2] === "/";
       if (at === first || !before || (next !== undefined && next !== "/" && !escapedSlash)) {

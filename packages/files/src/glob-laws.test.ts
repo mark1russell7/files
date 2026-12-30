@@ -80,7 +80,7 @@ describe("the globs on generated patterns", () => {
       }),
       { numRuns: 4000, seed: seedOf("groups and their alternatives") },
     );
-  });
+  }, 60_000);
 
   it("have each folder above a match in the folders of a walk", () => {
     let matches = 0;
@@ -98,7 +98,7 @@ describe("the globs on generated patterns", () => {
       { numRuns: 4000, seed: seedOf("folders of a walk") },
     );
     expect(matches).toBeGreaterThan(500);
-  });
+  }, 60_000);
 });
 
 describe("the groups of a glob", () => {

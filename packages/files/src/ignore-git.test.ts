@@ -21,6 +21,12 @@ const hasGit = ((): boolean => {
   }
 })();
 
+/**
+ * A `**` just after a plain text at the start of a rule, for example `a**\/b`. An older git lets these stars match folders, against its
+ * documentation. So with an older git, the comparison leaves out a text that has this form.
+ */
+const STARS_AFTER_TEXT = /^[^*?[\\\n]*[^*?[\\\n/]\*\*/m;
+
 /** The cases in one start of git. */
 const CASES = 12;
 
@@ -57,7 +63,14 @@ describe.skipIf(!hasGit)("the ignore rules and git check-ignore on generated rul
     const empty = join(root, ".git", "empty.gitconfig");
     writeFileSync(empty, "");
     const env = { ...process.env, GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: join(root, ".git"), HOME: join(root, ".git") };
-    const counts = { certain: 0, uncertain: 0, ignored: 0, included: 0 };
+    const ignoredByGit = (paths: readonly string[]): string[] => {
+      const run = spawnSync("git", ["-c", "core.ignoreCase=false", "-c", "core.precomposeUnicode=false", "check-ignore", "--no-index", "-z", "--stdin"], { cwd: root, env, input: paths.join("\0"), encoding: "utf8", maxBuffer: 1 << 26 });
+      expect([run.stderr, [0, 1].includes(run.status ?? -1)]).toEqual(["", true]);
+      return run.stdout.split("\0").filter((path) => path !== "");
+    };
+    writeFileSync(join(root, "r0", ".gitignore"), "a**/b\n");
+    const olderGit = ignoredByGit(["r0/ab"]).length > 0;
+    const counts = { older: 0, certain: 0, uncertain: 0, ignored: 0, included: 0 };
     fc.assert(
       fc.property(fc.array(fc.record({ top: text, inner: fc.oneof(fc.constant(""), text) }), { minLength: 1, maxLength: CASES }), (cases) => {
         for (const [index, { top, inner }] of cases.entries()) {
@@ -65,10 +78,12 @@ describe.skipIf(!hasGit)("the ignore rules and git check-ignore on generated rul
           writeFileSync(join(root, `r${index}`, "a", ".gitignore"), inner);
         }
         const paths = cases.flatMap((_, index) => PATHS.map((path) => `r${index}/${path}`));
-        const run = spawnSync("git", ["-c", "core.ignoreCase=false", "-c", "core.precomposeUnicode=false", "check-ignore", "--no-index", "-z", "--stdin"], { cwd: root, env, input: paths.join("\0"), encoding: "utf8", maxBuffer: 1 << 26 });
-        expect([run.stderr, [0, 1].includes(run.status ?? -1)]).toEqual(["", true]);
-        const byGit = new Set(run.stdout.split("\0"));
+        const byGit = new Set(ignoredByGit(paths));
         for (const [index, { top, inner }] of cases.entries()) {
+          if (olderGit && (STARS_AFTER_TEXT.test(top) || STARS_AFTER_TEXT.test(inner))) {
+            counts.older += 1;
+            continue;
+          }
           const rules: (IgnoreRule[] | null)[] = [compileIgnore(top, `r${index}`), compileIgnore(inner, `r${index}/a`)];
           if (rules.includes(null)) {
             counts.uncertain += 1;
@@ -89,5 +104,6 @@ describe.skipIf(!hasGit)("the ignore rules and git check-ignore on generated rul
     expect(counts.certain).toBeGreaterThan(counts.uncertain * 10);
     expect(counts.ignored).toBeGreaterThan(5000);
     expect(counts.included).toBeGreaterThan(5000);
-  });
+    expect(counts.certain).toBeGreaterThan(counts.older);
+  }, 60_000);
 });

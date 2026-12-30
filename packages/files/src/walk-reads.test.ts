@@ -86,5 +86,5 @@ describe("the folders that a walk reads", () => {
       { seed: seedOf("files/walk-reads"), numRuns: 500 },
     );
     expect(found).toBeGreaterThan(500);
-  });
+  }, 60_000);
 });

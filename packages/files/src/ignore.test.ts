@@ -84,6 +84,11 @@ describe("isIgnored", () => {
     expect(isIgnored("subway/only.txt", false, rules)).toBe(false);
   });
 
+  it("reads two stars after a text as one star", () => {
+    const rules = rulesOf("a**/b\n");
+    expect(["a/b", "ax/b", "ab", "a/c/b"].map((path) => isIgnored(path, false, rules))).toEqual([true, true, false, false]);
+  });
+
   it("reads escapes, ** at the end and the sets of git", () => {
     const rules = rulesOf("\\!bang\n\\#hash\nspace\\ \nlogs/**\nx[^a]z\n[]]y\n");
     expect(isIgnored("!bang", false, rules)).toBe(true);
