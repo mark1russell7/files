@@ -1,30 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { listZipEntries, readZipEntries, streamZipEntry, writeZipEntries } from "./archive.ts";
 
 /**
  * Each check of a record of a ZIP archive, with an archive that differs in one field. A reader of untrusted bytes gives a typed error for
  * each such field. Without one of the checks, a reader gives wrong bytes or throws an error of `DataView`.
  */
-
-/** The lengths that the inflater of `node:zlib` claims, in the order of the entries. No test can hold an archive of 4 GiB. */
-const claimed = vi.hoisted(() => ({ lengths: undefined as number[] | undefined, count: 0 }));
-
-vi.mock("node:zlib", async (load) => {
-  const zlib = await load<typeof import("node:zlib")>();
-  return {
-    ...zlib,
-    deflateRawSync: (...args: Parameters<typeof zlib.deflateRawSync>) => {
-      const length = claimed.lengths?.[claimed.count++];
-      return length === undefined ? zlib.deflateRawSync(...args) : length;
-    },
-  };
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  claimed.lengths = undefined;
-  claimed.count = 0;
-});
 
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const viewOf = (bytes: Uint8Array): DataView => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -66,7 +46,7 @@ describe("a field of a record that is not valid", () => {
     ["the name of a central record goes past the end record", "truncated", (view, { central }) => view.setUint16(central + 28, 2, true)],
     ["the extra field of a central record goes past the end record", "truncated", (view, { central }) => view.setUint16(central + 30, 1, true)],
     ["the comment of a central record goes past the end record", "truncated", (view, { central }) => view.setUint16(central + 32, 1, true)],
-    ["the count of entries has the value of ZIP64", "zip64", (view, { end }) => [8, 10].forEach((field) => view.setUint16(end + field, 0xffff, true))],
+    ["the count of entries is 65,535 and the records are not there", "truncated", (view, { end }) => [8, 10].forEach((field) => view.setUint16(end + field, 0xffff, true))],
     ["the size of the central directory has the value of ZIP64", "zip64", (view, { end }) => view.setUint32(end + 12, 0xffffffff, true)],
     ["the compressed size of an entry has the value of ZIP64", "zip64", (view, { central }) => view.setUint32(central + 20, 0xffffffff, true)],
     ["the size of an entry has the value of ZIP64", "zip64", (view, { central }) => view.setUint32(central + 24, 0xffffffff, true)],
@@ -161,40 +141,5 @@ describe("a stream of a stored entry", () => {
     if (!result.ok) throw new Error(result.error.message);
     for await (const chunk of result.chunks) chunk.fill(0);
     expect(archive).toEqual(before);
-  });
-});
-
-describe("an archive of 4 GiB", () => {
-  const MAX = 0xffffffff;
-
-  /** This function writes entries whose deflated data claims the lengths. The arrays of more than 1 MB are small and only claim their length. */
-  function write(...lengths: number[]): () => Uint8Array {
-    claimed.lengths = lengths;
-    claimed.count = 0;
-    vi.stubGlobal(
-      "Uint8Array",
-      new Proxy(Uint8Array, {
-        construct(target, args: [number]) {
-          const [length] = args;
-          if (typeof length !== "number" || length < 1_000_000) return Reflect.construct(target, args) as object;
-          return Object.defineProperties(new target(1000), { length: { value: length }, set: { value: () => undefined } });
-        },
-      }),
-    );
-    return () => writeZipEntries(lengths.map((_, index) => ({ name: String(index), bytes: new Uint8Array(0) })));
-  }
-
-  it("is refused at the entry that passes the limit, before the writer deflates the next one", () => {
-    expect(write(3_000_000_000, 3_000_000_000, 2_000_000)).toThrow(/larger than 4 GiB/);
-    expect(claimed.count).toBe(2);
-  });
-
-  it("is refused when only the central directory passes the limit", () => {
-    const header = LOCAL + 1;
-    const directory = CENTRAL + 1;
-    // The test stops after the directory check, because the end of the archive is not in the small array
-    expect(write(MAX - header)).toThrow(/larger than 4 GiB/);
-    expect(write(MAX - header - directory + 1)).toThrow(/larger than 4 GiB/);
-    expect(write(MAX - header - directory)).not.toThrow(/larger than 4 GiB/);
   });
 });

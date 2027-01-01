@@ -317,7 +317,7 @@ describe("readZipEntries", () => {
     expect(readZipEntries(two, { entryBytes: 600, totalBytes: 1200, entries: 2 }).ok).toBe(true);
   });
 
-  it("refuses ZIP64 and archives on more than one disk", () => {
+  it("refuses a field of ZIP64 with no ZIP64 record, and archives on more than one disk", () => {
     const archive = writeZip([{ name: "a", bytes: text("x") }]);
     const end = archive.length - 22;
     const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -374,9 +374,8 @@ describe("writeZipEntries", () => {
     expect(result.ok && result.entries[0]!.modified?.getTime()).toBe(at.getTime());
   });
 
-  it("refuses an archive that needs ZIP64, a time out of the extended field and an unknown method", () => {
+  it("refuses a time out of the extended field and an unknown method", () => {
     const one = { name: "x", bytes: new Uint8Array(0) };
-    expect(() => writeZipEntries(Array.from({ length: 0x10000 }, () => one))).toThrow(RangeError);
     expect(() => writeZipEntries([{ ...one, modified: new Date(-1000) }])).toThrow(RangeError);
     expect(() => writeZipEntries([{ ...one, method: 12 as 0 }])).toThrow(RangeError);
   });

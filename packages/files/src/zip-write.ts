@@ -1,0 +1,195 @@
+/**
+ * The writers of a ZIP archive. `writeZipEntries` gives the bytes of a whole archive. `writeZipChunks` gives an archive as chunks, so
+ * memory holds one chunk of one entry and the records of the central directory.
+ */
+
+import { createDeflateRaw, deflateRawSync } from "node:zlib";
+import { Crc32, crc32 } from "./crc32.ts";
+import { centralHeader, dataDescriptor, DOS_FOLDER, endRecords, localHeader, MAX32, UNIX_TYPES, type ArchiveEntryKind, type DataFields, type EntryFields } from "./zip-records.ts";
+import { throughTransform } from "./zip-transform.ts";
+
+/** The fields of an entry for the two writers, without its bytes. */
+export interface ZipWriteFields {
+  /** The path in the archive, with `/` separators. The writer writes it in UTF-8 with the UTF-8 flag. */
+  readonly name: string;
+  /** The kind. The bytes of a symbolic link are its target. The name of a folder ends with `/`. Default: `directory` for such a name with no bytes, else `file`. */
+  readonly kind?: ArchiveEntryKind;
+  /** The permission bits. Default: `null`, and the archive has no Unix mode for a file or a folder. */
+  readonly mode?: number | null;
+  /** The time of the last change of the file. Default: `null`, and the reader gives `null` for the entry. */
+  readonly modified?: Date | null;
+  /** The method: 8 (deflate) or 0 (stored). Default: 8. */
+  readonly method?: 0 | 8;
+}
+
+/** One entry for the writer. */
+export interface ZipWriteEntry extends ZipWriteFields {
+  /** The uncompressed bytes of the file. */
+  readonly bytes: Uint8Array;
+}
+
+/** One entry for `writeZipChunks`. Its bytes are an array, or a stream of chunks, for example a read stream of a file. */
+export interface ZipChunksEntry extends ZipWriteFields {
+  /** The uncompressed bytes of the file. The writer reads a stream one time, when the turn of its entry comes. */
+  readonly bytes: Uint8Array | AsyncIterable<Uint8Array>;
+}
+
+/** The options of the writers. */
+export interface ZipWriteOptions {
+  /**
+   * The value `auto` writes the ZIP64 records only when a size, an offset or the count of the entries needs them. The value `always`
+   * writes them in each case, for a test of a program that reads them. The default is `auto`.
+   */
+  readonly zip64?: "auto" | "always" | undefined;
+}
+
+/** This function gives the DOS date and time of a time in UTC. A time out of the years 1980 to 2107 gives 0 and 0. */
+function dosFields(time: Date): { readonly date: number; readonly time: number } {
+  const year = time.getUTCFullYear();
+  if (year < 1980 || year > 2107) return { date: 0, time: 0 };
+  const date = ((year - 1980) << 9) | ((time.getUTCMonth() + 1) << 5) | time.getUTCDate();
+  return { date, time: (time.getUTCHours() << 11) | (time.getUTCMinutes() << 5) | (time.getUTCSeconds() >>> 1) };
+}
+
+/** This function gives the external attributes of an entry: its Unix type and mode. A file or a folder with no mode has 0. */
+function externalOf(entry: ZipChunksEntry): number {
+  const empty = entry.bytes instanceof Uint8Array && entry.bytes.length === 0;
+  const kind = entry.kind ?? (entry.name.endsWith("/") && empty ? "directory" : "file");
+  if (kind === "other") throw new RangeError(`The entry "${entry.name}" is a special file, which the writer does not write.`);
+  if (kind === "directory" && (!entry.name.endsWith("/") || !empty)) throw new RangeError(`The folder "${entry.name}" has bytes, or its name does not end with "/".`);
+  const mode = entry.mode ?? (kind === "symlink" ? 0o777 : null);
+  if (mode === null) return 0;
+  if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777) throw new RangeError(`The mode of the entry "${entry.name}" is ${mode}, not permission bits.`);
+  return (((UNIX_TYPES[kind] | mode) << 16) | (kind === "directory" ? DOS_FOLDER : 0)) >>> 0;
+}
+
+/** This function gives the fields of the records of an entry whose local header is at `offset`. It throws for a field that is not valid. */
+function fieldsOf(entry: ZipChunksEntry, offset: number): EntryFields {
+  const method = entry.method ?? 8;
+  if (method !== 0 && method !== 8) throw new RangeError(`The method of the entry "${entry.name}" is ${String(method)}, not 0 or 8.`);
+  const external = externalOf(entry);
+  const modified = entry.modified ?? null;
+  const seconds = modified === null ? undefined : Math.floor(modified.getTime() / 1000);
+  if (seconds !== undefined && !(seconds >= 0 && seconds <= MAX32)) throw new RangeError(`The time of the entry "${entry.name}" is not in the years 1970 to 2106.`);
+  const dos = modified === null ? { date: 0, time: 0 } : dosFields(modified);
+  const descriptor = !(entry.bytes instanceof Uint8Array);
+  return { name: new TextEncoder().encode(entry.name), method, dosTime: dos.time, dosDate: dos.date, seconds, external, descriptor, offset };
+}
+
+/** This function gives the data of an entry from its whole bytes, with its CRC-32 and its sizes. */
+function wholeData(bytes: Uint8Array, method: 0 | 8): { readonly data: Uint8Array; readonly fields: DataFields } {
+  const data = method === 8 ? new Uint8Array(deflateRawSync(bytes)) : bytes;
+  return { data, fields: { crc: crc32(bytes), compressedSize: data.length, size: bytes.length } };
+}
+
+/** The central directory of an archive during its write. */
+class Directory {
+  readonly #records: Uint8Array[] = [];
+  readonly #always: boolean;
+  /** The offset of the next byte of the archive. */
+  offset = 0;
+
+  constructor(options: ZipWriteOptions) {
+    this.#always = options.zip64 === "always";
+  }
+
+  /** This method counts the bytes of a part of the archive, and gives the part. */
+  put(part: Uint8Array): Uint8Array {
+    this.offset += part.length;
+    return part;
+  }
+
+  local(entry: EntryFields, data?: DataFields): Uint8Array {
+    return this.put(localHeader(entry, data, this.#always));
+  }
+
+  descriptor(data: DataFields): Uint8Array {
+    return this.put(dataDescriptor(data, this.#always));
+  }
+
+  add(entry: EntryFields, data: DataFields): void {
+    this.#records.push(centralHeader(entry, data, this.#always));
+  }
+
+  /** This method gives the central directory and the end records. */
+  finish(): Uint8Array[] {
+    const start = this.offset;
+    const size = this.#records.reduce((sum, part) => sum + part.length, 0);
+    return [...this.#records, endRecords(this.#records.length, size, start, this.#always)];
+  }
+}
+
+/**
+ * This function writes a ZIP archive of the entries, in their order. `readZipEntries` reads each entry back with its
+ * name, its kind, its mode and its bytes. A time of change has an extended timestamp field, thus the reader gives it to
+ * the second. The same entries give the same bytes with the same version of zlib.
+ *
+ * An archive with 65,535 entries or more, or with 4 GiB or more, has ZIP64 records. For a large archive, use `writeZipChunks`.
+ *
+ * @throws RangeError for a time before 1970 or after 2106, and for a method other than 0 or 8. The function also throws for
+ * a mode that is not permission bits and for the kind `other`. A folder with bytes, or with no `/` at the end of its name,
+ * is an error too.
+ */
+export function writeZipEntries(entries: readonly ZipWriteEntry[], options: ZipWriteOptions = {}): Uint8Array {
+  const directory = new Directory(options);
+  const parts: Uint8Array[] = [];
+  for (const entry of entries) {
+    const fields = fieldsOf(entry, directory.offset);
+    const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
+    parts.push(directory.local(fields, sizes), directory.put(data));
+    directory.add(fields, sizes);
+  }
+  // A call with one argument for each record is too large for the stack of a large archive
+  const all = [...parts, ...directory.finish()];
+  const out = new Uint8Array(all.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of all) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/** This generator gives the chunks of a stream with bytes, and counts them in `crc`. */
+async function* counted(chunks: AsyncIterable<Uint8Array>, name: string, crc: Crc32): AsyncGenerator<Uint8Array, void, undefined> {
+  for await (const chunk of chunks) {
+    // A read stream with an encoding gives texts, and a text has no CRC-32
+    if (!((chunk as unknown) instanceof Uint8Array)) throw new TypeError(`The stream of the entry "${name}" gave a value that is not a Uint8Array.`);
+    if (chunk.length === 0) continue;
+    crc.add(chunk);
+    yield chunk;
+  }
+}
+
+/**
+ * This generator writes a ZIP archive of the entries, in their order, as chunks. The bytes of an entry can be a stream, so the writer
+ * holds one chunk in memory, not a whole entry. Give the result to `writeFileAtomic` for a file with the whole archive or no file.
+ *
+ * The entries can come from an async generator, which opens each file at the turn of its entry. An entry with a stream has its sizes
+ * after its data, in a descriptor. Each program that reads the central directory reads such an entry. The fields, their checks and
+ * the ZIP64 records are the same as in `writeZipEntries`.
+ *
+ * An error of a stream or of a check goes to the loop of the caller. A `break` from the loop stops the stream of the entry.
+ */
+export async function* writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<ZipChunksEntry>, options: ZipWriteOptions = {}): AsyncGenerator<Uint8Array, void, undefined> {
+  const directory = new Directory(options);
+  for await (const entry of entries) {
+    const fields = fieldsOf(entry, directory.offset);
+    if (entry.bytes instanceof Uint8Array) {
+      const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
+      yield directory.local(fields, sizes);
+      if (data.length > 0) yield directory.put(data);
+      directory.add(fields, sizes);
+      continue;
+    }
+    yield directory.local(fields);
+    const crc = new Crc32();
+    const start = directory.offset;
+    const source = counted(entry.bytes, entry.name, crc);
+    for await (const chunk of fields.method === 8 ? throughTransform(source, createDeflateRaw()) : source) yield directory.put(chunk);
+    const sizes = { crc: crc.value, compressedSize: directory.offset - start, size: crc.count };
+    yield directory.descriptor(sizes);
+    directory.add(fields, sizes);
+  }
+  yield* directory.finish();
+}
