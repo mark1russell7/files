@@ -1,3 +1,4 @@
+import { seedOf } from "@mark1russell7/rigor-generators";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, resolve, sep, win32 } from "node:path";
@@ -132,6 +133,7 @@ describe("pathInside", () => {
         if (inside !== undefined) expect(samePath(rules.join(folder, inside), path, platform)).toBe(true);
         if (!names.includes("..")) expect(inside).toBe(names.filter((one) => one !== ".").join("/"));
       }),
+      { seed: seedOf("gives back each path that a join makes") },
     );
   });
 });

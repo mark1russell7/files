@@ -1,5 +1,6 @@
 /** An archive that is not in memory: the reads of a source and of a file handle, and the writer that gives chunks. */
 
+import { seedOf } from "@mark1russell7/rigor-generators";
 import { createReadStream, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -255,6 +256,7 @@ describe("deflateParts", () => {
         expect(parts).toHaveLength(Math.max(1, Math.ceil(bytes.length / partSize)));
         expect(new Uint8Array(inflateRawSync(Buffer.concat(parts)))).toEqual(bytes);
       }),
+      { seed: seedOf("gives one deflate stream for each size of the parts") },
     );
   });
 });
@@ -277,6 +279,7 @@ describe("writeZipChunks", () => {
         const archive = await all(writeZipChunks(streamed, { zip64 }));
         expect(readZipEntries(archive)).toEqual(readZipEntries(writeZipEntries(entries)));
       }),
+      { seed: seedOf("gives an archive that reads back as the archive of writeZipEntries") },
     );
   });
 

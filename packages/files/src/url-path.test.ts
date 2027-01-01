@@ -1,3 +1,4 @@
+import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { isUnderBase, joinUrlPath, withEndSlash, withoutEndSlash } from "./url-path.ts";
@@ -43,6 +44,7 @@ describe("withoutEndSlash", () => {
         expect(path.startsWith(result)).toBe(true);
         if (result !== "/" && result !== "") expect(result.endsWith("/")).toBe(false);
       }),
+      { seed: seedOf("gives a path that does not end with a slash") },
     );
   });
 });
@@ -79,6 +81,7 @@ describe("withEndSlash", () => {
         expect(withEndSlash(result)).toBe(result);
         expect(withEndSlash(withoutEndSlash(path))).toBe(result);
       }),
+      { seed: seedOf("gives a path with exactly one slash at the end") },
     );
   });
 });
@@ -136,6 +139,7 @@ describe("joinUrlPath", () => {
         const trail = parts.at(-1)![2] === "" ? "" : "/";
         expect(joined).toBe(`${lead}${parts.map(([, text]) => text).join("/")}${trail}`);
       }),
+      { seed: seedOf("gives the names with one slash between them") },
     );
   });
 });
@@ -190,6 +194,7 @@ describe("isUnderBase", () => {
         const prefix = baseNames.every((each, index) => pathNames[index] === each) && baseNames.length <= pathNames.length;
         expect(isUnderBase(path, base)).toBe(prefix);
       }),
+      { seed: seedOf("is true when the names of the base are the first names of the path") },
     );
   });
 
@@ -199,6 +204,7 @@ describe("isUnderBase", () => {
         const base = `/${baseNames.join("/")}${baseEnd}`;
         expect(isUnderBase(joinUrlPath(base, ...parts.map(([before, text, after]) => `${before}${text}${after}`)), base)).toBe(true);
       }),
+      { seed: seedOf("is true for each join of the base and more parts") },
     );
   });
 });

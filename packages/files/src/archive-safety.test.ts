@@ -1,3 +1,4 @@
+import { seedOf } from "@mark1russell7/rigor-generators";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,6 +268,7 @@ describe("crc32", () => {
         expect(crc32(second, crc32(first))).toBe(crc32(whole));
         expect(tableCrc32(second, tableCrc32(first))).toBe(crc32(whole));
       }),
+      { seed: seedOf("is the same from node") },
     );
   });
 });

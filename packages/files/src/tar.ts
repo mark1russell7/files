@@ -11,7 +11,9 @@
 import { pipeline } from "node:stream";
 import { createGunzip } from "node:zlib";
 
+import type { AbortOptions } from "./abort.ts";
 import { limitOf } from "./limits.ts";
+import { isStream, WaitingStreams } from "./waiting-streams.ts";
 
 /**
  * The kind of a tar entry. `other` is a device, a FIFO, a sparse file, the label of a volume or a type that the reader
@@ -471,9 +473,13 @@ async function skipExtents(blocks: Blocks, headers: HeaderCount, name: string): 
   }
 }
 
-/** This generator gives the chunks of `source`. A return closes the source. */
-async function* chunksOf(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): AsyncGenerator<Uint8Array, void, undefined> {
-  yield* source;
+/** This generator gives the chunks of `source`, up to an abort of the signal. A return closes the source. */
+async function* chunksOf(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, signal: AbortSignal | undefined): AsyncGenerator<Uint8Array, void, undefined> {
+  signal?.throwIfAborted();
+  for await (const chunk of source) {
+    signal?.throwIfAborted();
+    yield chunk;
+  }
 }
 
 /** This generator gives the chunks of `head`, and then the rest of `source`. It closes the source at the end. */
@@ -521,17 +527,26 @@ function gunzipRefusal(error: unknown): Refusal | undefined {
  * - It gives an entry with the kind `other` for each type that it does not know, and for the label of a volume. Some tar
  *   programs extract such an entry as a file.
  * - An error of the source itself, for example a missing file, rejects the promise.
+ * - An abort of `limits.signal` stops the list and closes the source. It destroys a Node stream at once. Another iterable stops after its
+ *   next chunk. The promise rejects with the reason of the signal.
  */
-export async function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits: TarLimits = {}): Promise<TarListResult> {
+export async function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits: TarLimits & AbortOptions = {}): Promise<TarListResult> {
   const all = { entries: limitOf("entries", limits.entries, DEFAULT_TAR_LIMITS.entries), totalBytes: limitOf("totalBytes", limits.totalBytes, DEFAULT_TAR_LIMITS.totalBytes) };
-  const bytes = await tarBytes(chunksOf(source));
+  const { signal } = limits;
+  const waiting = new WaitingStreams();
+  const stop = (): void => void waiting.release();
+  signal?.addEventListener("abort", stop, { once: true });
+  let bytes: AsyncIterator<Uint8Array> | undefined;
   try {
+    bytes = await tarBytes(chunksOf(isStream(source) ? waiting.read(source) : source, signal));
     return { ok: true, entries: await readHeaders(new Blocks(bytes), all) };
   } catch (error) {
+    signal?.throwIfAborted();
     const refusal = error instanceof Refusal ? error : gunzipRefusal(error);
     if (refusal === undefined) throw error;
     return { ok: false, error: refusal.error };
   } finally {
-    await bytes.return?.();
+    signal?.removeEventListener("abort", stop);
+    await bytes?.return?.();
   }
 }

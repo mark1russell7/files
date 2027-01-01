@@ -1,5 +1,6 @@
 /** The option `slash` of the globs: a `*` that also matches a `/`, as in the package patterns of pnpm. */
 
+import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { globToRegExp, matchesGlob } from "./glob.ts";
@@ -70,7 +71,7 @@ describe("the option slash and its reference", () => {
           expect([glob, text, matches(glob, text)]).toEqual([glob, text, old]);
         }
       }),
-      { numRuns: 2000 },
+      { numRuns: 2000, seed: seedOf("agree on each pattern of plain text and *") },
     );
     expect(hits).toBeGreaterThan(500);
   });

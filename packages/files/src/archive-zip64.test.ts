@@ -3,6 +3,7 @@
  * field that is not valid. A source with holes stands for an archive of many GiB, because no test can hold one.
  */
 
+import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
@@ -85,6 +86,7 @@ describe("the option zip64", () => {
         expect(viewOf(wide).getUint32(end - 20, true)).toBe(0x07064b50);
         expect([viewOf(wide).getUint16(end + 10, true), viewOf(wide).getUint32(end + 12, true), viewOf(wide).getUint32(end + 16, true)]).toEqual([0xffff, 0xffffffff, 0xffffffff]);
       }),
+      { seed: seedOf("gives an archive with ZIP64 records that reads back as the archive without them") },
     );
   });
 
@@ -262,7 +264,7 @@ describe("a ZIP64 record that is not valid", () => {
         expect(await listZipEntriesFrom(sourceWithHoles([{ at: 0, bytes: copy }]))).toEqual(list);
         readZipEntries(copy);
       }),
-      { numRuns: 500 },
+      { numRuns: 500, seed: seedOf("gives a result and no throw after a change of bytes") },
     );
   });
 });

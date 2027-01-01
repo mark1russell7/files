@@ -1,3 +1,4 @@
+import { seedOf } from "@mark1russell7/rigor-generators";
 import { gzipSync } from "node:zlib";
 
 import fc from "fast-check";
@@ -366,7 +367,7 @@ describe("listTarEntries", () => {
           if (expected !== undefined) accepted++;
           expect(result?.filter((row) => (row as unknown[])[3] !== UNKNOWN_MODE)).toEqual(expected);
         }),
-        { numRuns: 3000 },
+        { numRuns: 3000, seed: seedOf("gives the same list") },
       );
       // The random archives must reach the two sides
       expect(accepted).toBeGreaterThan(300);

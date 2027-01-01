@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -179,5 +180,37 @@ describe("the work of a list", () => {
     await expect.poll(() => closed).toBe(true);
     // The inflater holds some chunks. Without its release, it reads the source to the end or stays open
     expect(read).toBeLessThan(2_000_000);
+  });
+});
+
+describe("the signal of a list", () => {
+  const reason = new Error("stop");
+
+  it("stops the list before its first chunk and between two chunks", async () => {
+    let read = 0;
+    const source = function* (stop: AbortController): Generator<Uint8Array> {
+      for (;;) {
+        if (++read === 3) stop.abort(reason);
+        yield tar({});
+      }
+    };
+    await expect(listTarEntries(source(new AbortController()), { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(read).toBe(0);
+    const stop = new AbortController();
+    const bodies = function* (): Generator<Uint8Array> {
+      yield tar({ body: new Uint8Array(1_000_000) }).subarray(0, 512);
+      yield* source(stop);
+    };
+    await expect(listTarEntries(bodies(), { signal: stop.signal })).rejects.toBe(reason);
+    expect(read).toBe(3);
+  });
+
+  it.each([["tar", (bytes: Buffer): Buffer => bytes], ["tar.gz", (bytes: Buffer): Buffer => gzipSync(bytes)]] as const)("stops a Node stream that gives no more data: %s", async (_name, form) => {
+    const stalled = new Readable({ read: () => undefined });
+    stalled.push(form(tar({ name: "a.txt", body: "text" })).subarray(0, 20));
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(reason), 10);
+    await expect(listTarEntries(stalled, { signal: stop.signal })).rejects.toBe(reason);
+    expect(stalled.destroyed).toBe(true);
   });
 });

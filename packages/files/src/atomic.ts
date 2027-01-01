@@ -14,19 +14,29 @@ import {
   chmodSync,
   closeSync,
   fchmodSync,
+  fstatSync,
   fsyncSync,
+  lstatSync,
   openSync,
+  readdirSync,
   realpathSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
-import { chmod, open, realpath, rename, stat, unlink, type FileHandle } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { chmod, lstat, open, readdir, realpath, rename, stat, unlink, type FileHandle } from "node:fs/promises";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { AbortOptions } from "./abort.ts";
+import { codeOf, isMissing } from "./fs-errors.ts";
+import { limitOf } from "./limits.ts";
+import { budgetOf, isLocked, REAL_SYSTEM, retrySteps, type Budget, type SleepOp } from "./lock-retry.ts";
 import { perform, runAsync, runSync } from "./steps.ts";
 import { isStream, WaitingStreams } from "./waiting-streams.ts";
+
+export { WINDOWS_RENAME_RETRY_MS } from "./lock-retry.ts";
 
 /** The options of `retryWhileLocked()` and `retryWhileLockedSync()`. */
 export interface LockRetryOptions {
@@ -34,7 +44,7 @@ export interface LockRetryOptions {
    * The time in milliseconds to try the operation again after `EPERM`, `EACCES` or `EBUSY`. The default
    * is 2000 on Windows and 0 on the other platforms.
    */
-  retryMs?: number | undefined;
+  readonly retryMs?: number | undefined;
 }
 
 /** The options of `renameWithRetry()` and `renameWithRetrySync()`. */
@@ -43,20 +53,20 @@ export interface RenameRetryOptions {
    * The time in milliseconds to try a step again after `EPERM`, `EACCES` or `EBUSY`. The default
    * is 2000 on Windows and 0 on the other platforms. All the steps of one write share this time.
    */
-  renameRetryMs?: number | undefined;
+  readonly renameRetryMs?: number | undefined;
 }
 
 /** The options of `writeFileAtomic()` and `writeFileAtomicSync()`. */
 export interface WriteFileAtomicOptions extends RenameRetryOptions {
   /** The encoding of a string `data`. The default is `utf8`. */
-  encoding?: BufferEncoding | undefined;
+  readonly encoding?: BufferEncoding | undefined;
   /**
    * The permissions of the file. Without it, the file keeps the permissions of the target. A new
-   * file gets `0o666` less the umask.
+   * file gets `0o666` less the umask. When the file gets a new owner or group, it does not keep the setuid and the setgid bit.
    */
-  mode?: number | undefined;
+  readonly mode?: number | undefined;
   /** With `false`, the function does not flush the file and its folder to the disk. The default is `true`. */
-  fsync?: boolean | undefined;
+  readonly fsync?: boolean | undefined;
   /**
    * The function that gives the name of the temporary file. It gets the absolute path of the target,
    * after the function follows a symlink.
@@ -65,11 +75,8 @@ export interface WriteFileAtomicOptions extends RenameRetryOptions {
    * default name is `.<name>.<16 hex digits>.tmp`, where `<name>` is the first 32 characters of the
    * name of the target.
    */
-  tempName?: ((target: string) => string) | undefined;
+  readonly tempName?: ((target: string) => string) | undefined;
 }
-
-/** On Windows, an antivirus or an indexer that holds the target open gives these errors for a short time. */
-const LOCKED = new Set(["EPERM", "EACCES", "EBUSY"]);
 
 /** A file system that cannot flush a folder gives these errors. The write is complete without the flush. */
 const NO_FOLDER_SYNC = new Set(["EINVAL", "ENOTSUP", "EISDIR", "EBADF", "EPERM", "EACCES"]);
@@ -83,93 +90,67 @@ type Handle = FileHandle | number;
 /** One operation of the file system that the steps of a write need. */
 type FileOp =
   | { readonly op: "realpath"; readonly path: string }
-  | { readonly op: "mode"; readonly path: string }
+  | { readonly op: "stat"; readonly path: string }
+  | { readonly op: "fstat"; readonly handle: Handle }
   | { readonly op: "create"; readonly path: string; readonly mode: number }
   | { readonly op: "openFolder"; readonly path: string }
-  | { readonly op: "write"; readonly handle: Handle; readonly data: string | Uint8Array | AsyncIterable<Uint8Array>; readonly encoding: BufferEncoding }
+  | { readonly op: "write"; readonly signal: AbortSignal | undefined; readonly handle: Handle; readonly data: string | Uint8Array | AsyncIterable<Uint8Array>; readonly encoding: BufferEncoding }
   | { readonly op: "fchmod"; readonly handle: Handle; readonly mode: number }
   | { readonly op: "fsync"; readonly handle: Handle }
   | { readonly op: "close"; readonly handle: Handle }
   | { readonly op: "rename"; readonly from: string; readonly to: string }
   | { readonly op: "remove"; readonly path: string }
+  | { readonly op: "readdir"; readonly path: string }
+  | { readonly op: "lstat"; readonly path: string }
   | { readonly op: "call"; readonly call: () => unknown }
-  | { readonly op: "sleep"; readonly ms: number };
+  | SleepOp;
 
 /** The steps of a write. Each step yields one operation, and the runner gives back its result. */
 type Steps<T> = Generator<FileOp, T, unknown>;
 
-/** The default of `renameRetryMs` and of `retryMs` on Windows. A scan of a new file can lock it for a short time. */
-export const WINDOWS_RENAME_RETRY_MS = 2000;
-
-/** True on Windows. The function reads the platform at each call, so a test can change it. */
-function isWindows(): boolean {
-  return process.platform === "win32";
-}
-
-/** The code of a Node.js error, or an empty string. */
-function codeOf(error: unknown): string {
-  return (error as NodeJS.ErrnoException | undefined)?.code ?? "";
-}
-
-/** True for the error of a path that does not exist. */
-function isMissing(error: unknown): boolean {
-  const code = codeOf(error);
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-/** The time that the steps of one call have for their retries. Each step takes its part, so all the steps together have one limit. */
-interface Budget {
-  left: number;
-}
-
-/** The time of one call: the option of the caller, or the default of the platform. */
-function budgetOf(ms: number | undefined): Budget {
-  return { left: ms ?? (isWindows() ? WINDOWS_RENAME_RETRY_MS : 0) };
-}
+/** This function gives an error in the form of `node:fs`. */
+const fileError = (code: string, text: string, path: string): Error => Object.assign(new Error(`${code}: ${text}, open '${path}'`), { code, syscall: "open", path });
 
 /**
- * One operation, tried again with a longer wait each time while it is locked and the budget has time. A random part of
- * each wait keeps two writers of one target out of step.
+ * The absolute path of the file to replace. The function follows a symlink, so the link stays a link. A path with a separator at its end
+ * is the path of a folder. `resolve` drops the separator, so the function looks for it first.
  */
-function* retrySteps<T>(request: FileOp, budget: Budget): Steps<T> {
-  const deadline = Date.now() + budget.left;
-  let waited = false;
-  try {
-    for (let step = 10; ; step = Math.min(step * 2, 100)) {
-      try {
-        return yield* perform<FileOp, T>(request);
-      } catch (error) {
-        const delay = Math.round(step * (0.5 + Math.random()));
-        if (!LOCKED.has(codeOf(error)) || Date.now() + delay > deadline) throw error;
-        waited = true;
-        yield { op: "sleep", ms: delay };
-      }
-    }
-  } finally {
-    // An operation with no wait takes no time from the budget, also when the disk is slow
-    if (waited) budget.left = Math.max(0, deadline - Date.now());
-  }
-}
-
-/** The absolute path of the file to replace. The function follows a symlink, so the link stays a link. */
 function* targetOf(path: string, budget: Budget): Steps<string> {
   const absolute = resolve(path);
+  if (path.endsWith("/") || path.endsWith(sep)) throw fileError("EISDIR", "illegal operation on a directory", path);
   try {
-    return yield* retrySteps<string>({ op: "realpath", path: absolute }, budget);
+    return yield* retrySteps<FileOp, string>({ op: "realpath", path: absolute }, budget);
   } catch (error) {
     if (isMissing(error)) return absolute;
     throw error;
   }
 }
 
-/** The permission bits of the target, or undefined when the target does not exist. */
-function* modeOf(target: string, budget: Budget): Steps<number | undefined> {
+/**
+ * The state of the target, or undefined when the target does not exist. A rename would replace a FIFO, a socket or a device by a normal
+ * file, so the function refuses them. The rename itself refuses a folder.
+ */
+function* stateOf(target: string, budget: Budget): Steps<Stats | undefined> {
+  let state: Stats;
   try {
-    return yield* retrySteps<number>({ op: "mode", path: target }, budget);
+    state = yield* retrySteps<FileOp, Stats>({ op: "stat", path: target }, budget);
   } catch (error) {
     if (isMissing(error)) return undefined;
     throw error;
   }
+  if (state.isFile() || state.isDirectory()) return state;
+  throw fileError("ENOTSUP", "the target is not a normal file", target);
+}
+
+/** The setuid and the setgid bit. A program with one of them runs with the rights of its owner or of its group. */
+const SPECIAL = 0o6000;
+
+/** The permission bits that the new file keeps from the target. With a new owner or group, a special bit would give the rights of another user. */
+function* keptModeOf(target: Stats, handle: Handle): Steps<number> {
+  const mode = target.mode & 0o7777;
+  if ((mode & SPECIAL) === 0) return mode;
+  const made = yield* perform<FileOp, Stats>({ op: "fstat", handle });
+  return made.uid === target.uid && made.gid === target.gid ? mode : mode & ~SPECIAL;
 }
 
 /** The `ERR_INVALID_ARG_VALUE` error of a name of a temporary file that is not in the folder of the target. */
@@ -207,7 +188,8 @@ function createModeOf(mode: number | undefined): number {
 /** The removal of the temporary file after a failure. A file that stays is less important than the error of the write, which the caller gets. */
 function* removeTemp(temp: string, budget: Budget): Steps<void> {
   try {
-    yield* retrySteps({ op: "remove", path: temp }, budget);
+    // An abort of the signal stops the write, and not the removal
+    yield* retrySteps<FileOp, void>({ op: "remove", path: temp }, { ...budget, signal: undefined });
   } catch {
     // The temporary file stays
   }
@@ -215,7 +197,7 @@ function* removeTemp(temp: string, budget: Budget): Steps<void> {
 
 /** The flush of the folder, so that the rename is on the disk. Windows cannot open a folder for it. */
 function* syncFolder(folder: string): Steps<void> {
-  if (isWindows()) return;
+  if (REAL_SYSTEM.isWindows()) return;
   let handle: Handle | undefined;
   try {
     handle = yield* perform<FileOp, Handle>({ op: "openFolder", path: folder });
@@ -228,18 +210,20 @@ function* syncFolder(folder: string): Steps<void> {
 }
 
 /** The steps of `writeFileAtomic()` and `writeFileAtomicSync()`. */
-function* writeSteps(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions): Steps<void> {
-  const budget = budgetOf(options.renameRetryMs);
+function* writeSteps(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions & AbortOptions): Steps<void> {
+  const { signal } = options;
+  const budget = budgetOf("renameRetryMs", options.renameRetryMs, signal);
   const target = yield* targetOf(path, budget);
-  const mode = options.mode ?? (yield* modeOf(target, budget));
+  const state = yield* stateOf(target, budget);
   const flush = options.fsync ?? true;
   const temp = tempPathOf(target, options.tempName);
   let created = false;
   let handle: Handle | undefined;
   try {
-    handle = yield* retrySteps<Handle>({ op: "create", path: temp, mode: createModeOf(mode) }, budget);
+    handle = yield* retrySteps<FileOp, Handle>({ op: "create", path: temp, mode: createModeOf(options.mode ?? state?.mode) }, budget);
     created = true;
-    yield { op: "write", handle, data, encoding: options.encoding ?? "utf8" };
+    yield { op: "write", handle, data, encoding: options.encoding ?? "utf8", signal };
+    const mode = options.mode ?? (state && (yield* keptModeOf(state, handle)));
     // The umask changes the mode of the open, and a secret file starts at 0o600, so the function sets the final mode
     if (mode !== undefined) yield { op: "fchmod", handle, mode };
     if (flush) yield { op: "fsync", handle };
@@ -247,7 +231,7 @@ function* writeSteps(path: string, data: string | Uint8Array | AsyncIterable<Uin
     const written = handle;
     handle = undefined;
     yield { op: "close", handle: written };
-    yield* retrySteps({ op: "rename", from: temp, to: target }, budget);
+    yield* retrySteps<FileOp, void>({ op: "rename", from: temp, to: target }, budget);
   } catch (error) {
     if (handle !== undefined) {
       try {
@@ -257,6 +241,8 @@ function* writeSteps(path: string, data: string | Uint8Array | AsyncIterable<Uin
       }
     }
     if (created) yield* removeTemp(temp, budget);
+    // An abort shows as the error of the step that it stopped. The caller gets the reason of the signal
+    signal?.throwIfAborted();
     throw error;
   }
   if (flush) yield* syncFolder(dirname(target));
@@ -292,14 +278,16 @@ async function doAsync(op: FileOp): Promise<unknown> {
   switch (op.op) {
     case "realpath":
       return realpath(op.path);
-    case "mode":
-      return (await stat(op.path)).mode & 0o7777;
+    case "stat":
+      return stat(op.path);
+    case "fstat":
+      return (op.handle as FileHandle).stat();
     case "create":
       return open(op.path, "wx", op.mode);
     case "openFolder":
       return open(op.path, "r");
     case "write":
-      return (op.handle as FileHandle).writeFile(op.data, { encoding: op.encoding });
+      return (op.handle as FileHandle).writeFile(op.data, { encoding: op.encoding, signal: op.signal });
     case "fchmod":
       return (op.handle as FileHandle).chmod(op.mode);
     case "fsync":
@@ -310,10 +298,18 @@ async function doAsync(op: FileOp): Promise<unknown> {
       return rename(op.from, op.to);
     case "remove":
       return removeFile(op.path);
+    case "readdir":
+      return readdir(op.path);
+    case "lstat":
+      return lstat(op.path);
     case "call":
       return op.call();
     case "sleep":
-      return sleep(op.ms);
+      return sleep(op.ms, undefined, { signal: op.signal }).catch((error: unknown) => {
+        // The caller gets the reason of its signal
+        op.signal?.throwIfAborted();
+        throw error;
+      });
   }
 }
 
@@ -324,8 +320,10 @@ function doSync(op: FileOp): unknown {
   switch (op.op) {
     case "realpath":
       return realpathSync.native(op.path);
-    case "mode":
-      return statSync(op.path).mode & 0o7777;
+    case "stat":
+      return statSync(op.path);
+    case "fstat":
+      return fstatSync(op.handle as number);
     case "create":
       return openSync(op.path, "wx", op.mode);
     case "openFolder":
@@ -342,6 +340,10 @@ function doSync(op: FileOp): unknown {
       return renameSync(op.from, op.to);
     case "remove":
       return removeFileSync(op.path);
+    case "readdir":
+      return readdirSync(op.path);
+    case "lstat":
+      return lstatSync(op.path);
     case "call":
       return op.call();
     case "sleep":
@@ -360,20 +362,34 @@ function doSync(op: FileOp): unknown {
  *   tries the step again. All the steps of the write have `renameRetryMs` together for their retries.
  * - The data can be a stream of chunks. The function writes each chunk, and it does not keep them all in memory.
  * - After a failure, also a failure of the stream, the function removes the temporary file and throws the error. It stops the stream.
- * - The file keeps the permissions of the target, unless `options.mode` is set. It does not keep the owner.
+ * - After the rename, the target has the new bytes. A failure of the flush of the folder throws an error also then.
+ * - The file keeps the permissions of the target, unless `options.mode` is set. It does not keep the owner. With another owner or group,
+ *   it loses the setuid and the setgid bit.
  * - When the group and the others cannot read the final file, the temporary file gets `0o600` before the write of the data.
  * - When `path` is a symlink, the function replaces the target of the link. A link with no target becomes the new file.
- * - A process that stops before the rename leaves the temporary file. The target keeps its old bytes.
+ * - The file is a new file. Another hard link to the old file keeps the old bytes, and it is not a link to the new file.
+ * - A target that is not a normal file, for example a FIFO or a device, stays. The function throws `ENOTSUP`. A path with a separator at its
+ *   end is the path of a folder, and the function throws `EISDIR`.
+ * - `options.signal` stops a write that has not replaced the target. The function then removes the temporary file and throws the reason of
+ *   the signal. It destroys a Node stream at once. Another iterable stops after its next chunk.
+ * - A process that stops before the rename leaves the temporary file. The target keeps its old bytes. `removeStaleTemps()` removes such files.
  *
  * Two writes at the same time do not mix: the file gets the data of one of them. The folder must exist.
  * The name of the temporary file is `.<name>.<16 hex digits>.tmp`, unless `options.tempName` gives a name.
  */
-export function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions = {}): Promise<void> {
+export function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions & AbortOptions = {}): Promise<void> {
   if (!isStream(data)) return runAsync(writeSteps(path, data, options), doAsync);
+  const { signal } = options;
   // A step before the write can fail, and a read stream can fail to open its file before the write starts
   const waiting = new WaitingStreams();
   waiting.add(data);
-  return runAsync(writeSteps(path, waiting.read(data), options), doAsync).finally(() => waiting.release());
+  // The write waits for the next chunk, and it does not see the signal before. The end of the stream ends the wait
+  const stop = (): void => void waiting.release();
+  signal?.addEventListener("abort", stop, { once: true });
+  return runAsync(writeSteps(path, waiting.read(data), options), doAsync).finally(() => {
+    signal?.removeEventListener("abort", stop);
+    return waiting.release();
+  });
 }
 
 /**
@@ -381,6 +397,7 @@ export function writeFileAtomic(path: string, data: string | Uint8Array | AsyncI
  * options and the same errors.
  *
  * - It blocks the thread until the file is in place.
+ * - After the rename, the target has the new bytes. A failure of the flush of the folder throws an error also then.
  * - On Windows, a locked target can block the thread for `renameRetryMs` (2000 by default) while the function tries a step again.
  */
 export function writeFileAtomicSync(path: string, data: string | Uint8Array, options: WriteFileAtomicOptions = {}): void {
@@ -394,13 +411,13 @@ export function writeFileAtomicSync(path: string, data: string | Uint8Array, opt
  * It throws the last error when the time is over, and each other error at once. The file at `from` then stays.
  * It does not flush the file or the folder.
  */
-export function renameWithRetry(from: string, to: string, options: RenameRetryOptions = {}): Promise<void> {
-  return runAsync(retrySteps<void>({ op: "rename", from, to }, budgetOf(options.renameRetryMs)), doAsync);
+export function renameWithRetry(from: string, to: string, options: RenameRetryOptions & AbortOptions = {}): Promise<void> {
+  return runAsync(retrySteps<FileOp, void>({ op: "rename", from, to }, budgetOf("renameRetryMs", options.renameRetryMs, options.signal)), doAsync);
 }
 
 /** This function is the sync form of `renameWithRetry()`. On Windows, a locked target can block the thread for `renameRetryMs`. */
 export function renameWithRetrySync(from: string, to: string, options: RenameRetryOptions = {}): void {
-  runSync(retrySteps({ op: "rename", from, to }, budgetOf(options.renameRetryMs)), doSync);
+  runSync(retrySteps<FileOp, void>({ op: "rename", from, to }, budgetOf("renameRetryMs", options.renameRetryMs)), doSync);
 }
 
 /**
@@ -411,11 +428,73 @@ export function renameWithRetrySync(from: string, to: string, options: RenameRet
  * The operation can run many times, so a call that fails must leave nothing behind. On a system other than Windows, the
  * default is one call, because these codes there tell that the user has no permission.
  */
-export function retryWhileLocked<T>(operation: () => T | Promise<T>, options: LockRetryOptions = {}): Promise<T> {
-  return runAsync(retrySteps<T>({ op: "call", call: operation }, budgetOf(options.retryMs)), doAsync);
+export function retryWhileLocked<T>(operation: () => T | Promise<T>, options: LockRetryOptions & AbortOptions = {}): Promise<T> {
+  return runAsync(retrySteps<FileOp, T>({ op: "call", call: operation }, budgetOf("retryMs", options.retryMs, options.signal)), doAsync);
 }
 
 /** This function is the sync form of `retryWhileLocked()`. A locked file can block the thread for `retryMs`. */
 export function retryWhileLockedSync<T>(operation: () => T, options: LockRetryOptions = {}): T {
-  return runSync(retrySteps<T>({ op: "call", call: operation }, budgetOf(options.retryMs)), doSync);
+  return runSync(retrySteps<FileOp, T>({ op: "call", call: operation }, budgetOf("retryMs", options.retryMs)), doSync);
+}
+
+/** The default name of a temporary file: a dot, 1 to 32 characters of the name of the target, 16 hex digits and `.tmp`. */
+const TEMP_NAME = /^\..{1,32}\.[0-9a-f]{16}\.tmp$/su;
+
+/**
+ * This function tells if `name` has the form of the default temporary files of `writeFileAtomic()`: `.<name>.<16 hex digits>.tmp`.
+ * It takes the name of a file, not its path. It does not know a name of `options.tempName`.
+ */
+export function isAtomicTempName(name: string): boolean {
+  return TEMP_NAME.test(name);
+}
+
+/** The options of `removeStaleTemps()` and `removeStaleTempsSync()`. */
+export interface StaleTempsOptions {
+  /**
+   * The function removes only a file with no change for more than this time in milliseconds. Give a time that is longer than the longest
+   * write. A write of a stream changes its file at each chunk.
+   */
+  readonly olderThanMs: number;
+}
+
+/** The steps of `removeStaleTemps()` and `removeStaleTempsSync()`. */
+function* staleSteps(folder: string, { olderThanMs }: StaleTempsOptions): Steps<string[]> {
+  const age = limitOf("olderThanMs", olderThanMs, Number.NaN);
+  const removed: string[] = [];
+  let names: string[];
+  try {
+    names = yield* perform<FileOp, string[]>({ op: "readdir", path: folder });
+  } catch (error) {
+    if (isMissing(error)) return removed;
+    throw error;
+  }
+  for (const name of names.filter(isAtomicTempName)) {
+    const path = join(folder, name);
+    try {
+      const state = yield* perform<FileOp, Stats>({ op: "lstat", path });
+      if (!state.isFile() || Date.now() - state.mtimeMs <= age) continue;
+      yield { op: "remove", path };
+      removed.push(path);
+    } catch (error) {
+      // Another process can remove the file first. A locked file is in use, and the file of another user is not ours
+      if (!isMissing(error) && !isLocked(error)) throw error;
+    }
+  }
+  return removed;
+}
+
+/**
+ * This function removes the temporary files that stopped processes left in `folder`, and gives their paths. It looks for the default names
+ * of `writeFileAtomic()` only, and it does not go into the folders below.
+ *
+ * It removes a file only when its last change is more than `options.olderThanMs` ago. Thus the file of a write that runs now stays. A
+ * file that is locked, or that the user cannot remove, also stays. For a folder that does not exist, the list is empty.
+ */
+export function removeStaleTemps(folder: string, options: StaleTempsOptions & AbortOptions): Promise<string[]> {
+  return runAsync(staleSteps(folder, options), doAsync, options.signal);
+}
+
+/** This function is the sync form of `removeStaleTemps()`. */
+export function removeStaleTempsSync(folder: string, options: StaleTempsOptions): string[] {
+  return runSync(staleSteps(folder, options), doSync);
 }

@@ -3,6 +3,7 @@
  * The functions use only `node:` modules. On request, each walk tells what it left out and why.
  */
 
+import type { AbortOptions } from "./abort.ts";
 import { lstatSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
@@ -85,10 +86,7 @@ export interface FindOptions {
 }
 
 /** The options of `findFilesAsync` and `findEntriesAsync`. */
-export interface FindAsyncOptions extends FindOptions {
-  /** The walk ends when this signal aborts, and its promise rejects with the reason of the signal. */
-  readonly signal?: AbortSignal | undefined;
-}
+export interface FindAsyncOptions extends FindOptions, AbortOptions {}
 
 /**
  * This function gives the pattern with `/`, relative to `root`, in the form of the paths of a walk. Those paths have no `.`, no empty

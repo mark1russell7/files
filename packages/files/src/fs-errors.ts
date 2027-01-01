@@ -6,9 +6,9 @@
  */
 const NO_ENTRY: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG", "EINVAL", "ERR_INVALID_ARG_VALUE"]);
 
-/** This function gives the code of an error of `node:fs`, or an empty text for another value. */
+/** This function gives the code of an error of `node:fs`, or an empty text. An error of another realm, for example of `node:vm`, also has its code. */
 export function codeOf(error: unknown): string {
-  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
   return typeof code === "string" ? code : "";
 }
 
