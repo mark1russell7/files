@@ -311,8 +311,10 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
           const matched = !filesOnly && matches(path);
           // No pattern can match this folder or an entry below it, so the walk leaves out nothing here
           if (!enters && !matched) continue;
-          if (skip.has(entry.name) || options.skipFolder?.(path) === true) findings.leave(path, "skipped", kind);
+          if (skip.has(entry.name)) findings.leave(path, "skipped", kind);
           else if (isIgnored(path, kind)) findings.leave(path, "ignored", kind);
+          // The function can read the folder, so it gets only a folder that no other option leaves out
+          else if (options.skipFolder?.(path) === true) findings.leave(path, "skipped", kind);
           else {
             if (matched) findings.add(path, kind);
             if (enters) yield* visit(path);

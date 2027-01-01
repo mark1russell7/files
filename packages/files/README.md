@@ -35,7 +35,7 @@ nameKey("DB. ");                        // "db": the name that Windows opens
 pathKeys("Products\\Ideas./I1");        // ["products", "ideas", "i1"]
 ```
 
-`pathKey` removes the separators at the end, and the long-path prefix of Windows. Two paths that are the same for `samePath` have one key.
+`pathKey` removes the separators at the end, and the long-path prefix of Windows. Two normal absolute paths that are the same for `samePath` have one key. The function does not resolve `.`, `..` or a double separator, so use `resolve` first.
 
 A guard that refuses a name compares `nameKey` on each platform. The segments `.` and `..` give an empty key. The function does not know the short names and the streams of Windows.
 
@@ -139,6 +139,7 @@ await writeFileAtomic("backup.zip", writeZipChunks(entries()));
 ```
 
 - The entries can also be an array. A generator opens each file only when the writer gets to it, and an array of read streams opens all the files at once.
+- Put streams that are already open in an array. The writer does not see the streams of another iterable, for example of a `Map`, before their turn.
 - The bytes of an entry can also be a `Uint8Array`.
 - The sizes and the CRC-32 of a stream are in a ZIP64 descriptor after its data, because the writer does not know them before.
 - An error of a stream ends the loop with that error, also when a file does not open. The writer then stops the other streams. `writeFileAtomic` then leaves no new file.

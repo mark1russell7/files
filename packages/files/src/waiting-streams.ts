@@ -6,6 +6,9 @@ interface NodeStreamParts {
   readonly destroy?: unknown;
 }
 
+/** This function tells if the bytes of an entry are a stream. An array of another realm, for example of `node:vm`, is not a stream. */
+export const isStream = (bytes: Uint8Array | AsyncIterable<Uint8Array>): bytes is AsyncIterable<Uint8Array> => Symbol.asyncIterator in bytes;
+
 /**
  * This function keeps an early error of a Node stream in the stream. A read stream opens its file at once, and an error with no listener
  * ends the process. With this listener, the loop over the stream gets the error when it starts.
@@ -21,7 +24,7 @@ export class WaitingStreams {
 
   /** This method adds the stream of an entry. It does nothing for bytes. */
   add(bytes: Uint8Array | AsyncIterable<Uint8Array>): void {
-    if (bytes instanceof Uint8Array || this.#waiting.has(bytes)) return;
+    if (!isStream(bytes) || this.#waiting.has(bytes)) return;
     keepEarlyError(bytes);
     this.#waiting.add(bytes);
   }

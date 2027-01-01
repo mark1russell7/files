@@ -4,6 +4,7 @@ import { createReadStream, mkdtempSync, readdirSync, rmSync, writeFileSync } fro
 import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { randomBytes } from "node:crypto";
 
 import fc from "fast-check";
@@ -231,6 +232,16 @@ describe("writeZipChunks", () => {
     const entries = [{ name: "a", bytes: utf8("one"), modified: new Date(0) }, { name: "b/", bytes: new Uint8Array(0), mode: 0o755 }];
     expect(await all(writeZipChunks(entries))).toEqual(writeZipEntries(entries));
     expect(await all(writeZipChunks([]))).toEqual(writeZipEntries([]));
+  });
+
+  it("takes an array of another realm as bytes, not as a stream", async () => {
+    const foreign = runInNewContext("[new Uint8Array([104, 105]), new Uint8Array(0)]") as [Uint8Array, Uint8Array];
+    expect(foreign[0] instanceof Uint8Array).toBe(false);
+    const entriesOf = (one: Uint8Array, two: Uint8Array): ZipChunksEntry[] => [{ name: "a", bytes: one, method: 0 }, { name: "d/", bytes: two, kind: "directory" }];
+    const own = writeZipEntries(entriesOf(utf8("hi"), new Uint8Array(0)) as Parameters<typeof writeZipEntries>[0]);
+    expect(writeZipEntries(entriesOf(...foreign) as Parameters<typeof writeZipEntries>[0])).toEqual(own);
+    expect(await all(writeZipChunks(entriesOf(...foreign)))).toEqual(own);
+    expect(readZipEntries(await all(writeZipChunks([{ name: "a", bytes: (async function* () { yield foreign[0]; })() }])))).toMatchObject({ ok: true, entries: [{ name: "a", bytes: utf8("hi") }] });
   });
 
   it("writes the sizes and the CRC-32 of a stream after its data", async () => {

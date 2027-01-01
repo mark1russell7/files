@@ -318,7 +318,7 @@ describe("the option skipFolder", () => {
     expect(await findFilesAsync(options)).toEqual(findFiles(options));
   });
 
-  it("does not ask for a name of skip, for a folder that no pattern needs, or for the folder that a pattern names", () => {
+  it("does not ask for a name of skip, for an ignored folder, for a folder that no pattern needs, or for the folder that a pattern names", () => {
     write("node_modules/p.txt", "docs/c.txt", "src/x/a.txt");
     const asked: string[] = [];
     const skipFolder = (path: string): boolean => {
@@ -328,6 +328,8 @@ describe("the option skipFolder", () => {
     expect(files({ include: ["src/**/*.txt"], skipFolder }).found).toEqual(["src/x/a.txt"]);
     expect(files({ include: ["*.txt"], skipFolder }).found).toEqual([]);
     expect(asked).toEqual(["src/x"]);
+    expect(files({ include: ["**/*.txt"], ignore: ["docs/**", "src/x/**"], skipFolder })).toEqual({ found: [], leftOut: ["ignored directory docs", "skipped directory node_modules", "skipped directory src"] });
+    expect(asked).toEqual(["src/x", "src"]);
   });
 
   it("keeps walk out of a folder below its names", async () => {

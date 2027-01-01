@@ -6,7 +6,7 @@
 import { createDeflateRaw, deflateRawSync } from "node:zlib";
 import { Crc32, crc32 } from "./crc32.ts";
 import { centralHeader, dataDescriptor, DOS_FOLDER, endRecords, localHeader, MAX32, UNIX_TYPES, type ArchiveEntryKind, type DataFields, type EntryFields } from "./zip-records.ts";
-import { WaitingStreams } from "./waiting-streams.ts";
+import { isStream, WaitingStreams } from "./waiting-streams.ts";
 import { throughTransform } from "./zip-transform.ts";
 
 /** The fields of an entry for the two writers, without its bytes. */
@@ -55,7 +55,7 @@ function dosFields(time: Date): { readonly date: number; readonly time: number }
 
 /** This function gives the external attributes of an entry: its Unix type and mode. A file or a folder with no mode has 0. */
 function externalOf(entry: ZipChunksEntry): number {
-  const empty = entry.bytes instanceof Uint8Array && entry.bytes.length === 0;
+  const empty = !isStream(entry.bytes) && entry.bytes.length === 0;
   const kind = entry.kind ?? (entry.name.endsWith("/") && empty ? "directory" : "file");
   if (kind === "other") throw new RangeError(`The entry "${entry.name}" is a special file, which the writer does not write.`);
   if (kind === "directory" && (!entry.name.endsWith("/") || !empty)) throw new RangeError(`The folder "${entry.name}" has bytes, or its name does not end with "/".`);
@@ -74,7 +74,7 @@ function fieldsOf(entry: ZipChunksEntry, offset: number): EntryFields {
   const seconds = modified === null ? undefined : Math.floor(modified.getTime() / 1000);
   if (seconds !== undefined && !(seconds >= 0 && seconds <= MAX32)) throw new RangeError(`The time of the entry "${entry.name}" is not in the years 1970 to 2106.`);
   const dos = modified === null ? { date: 0, time: 0 } : dosFields(modified);
-  const descriptor = !(entry.bytes instanceof Uint8Array);
+  const descriptor = isStream(entry.bytes);
   return { name: new TextEncoder().encode(entry.name), method, dosTime: dos.time, dosDate: dos.date, seconds, external, descriptor, offset };
 }
 
@@ -157,7 +157,7 @@ async function* counted(chunks: AsyncIterable<Uint8Array>, name: string, crc: Cr
   waiting.start(chunks);
   for await (const chunk of chunks) {
     // A read stream with an encoding gives texts, and a text has no CRC-32
-    if (!((chunk as unknown) instanceof Uint8Array)) throw new TypeError(`The stream of the entry "${name}" gave a value that is not a Uint8Array.`);
+    if (Object.prototype.toString.call(chunk) !== "[object Uint8Array]") throw new TypeError(`The stream of the entry "${name}" gave a value that is not a Uint8Array.`);
     if (chunk.length === 0) continue;
     crc.add(chunk);
     yield chunk;
@@ -171,7 +171,7 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
     for await (const entry of entries) {
       waiting.add(entry.bytes);
       const fields = fieldsOf(entry, directory.offset);
-      if (entry.bytes instanceof Uint8Array) {
+      if (!isStream(entry.bytes)) {
         const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
         yield directory.local(fields, sizes);
         if (data.length > 0) yield directory.put(data);
@@ -204,6 +204,9 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
  * An error of a stream or of a check goes to the loop of the caller, also when a read stream cannot open its file. At an error or a
  * `break`, the function stops the stream of the entry and the other streams of an array of entries. It stops no stream when the loop
  * does not start, so use a generator for entries that open files.
+ *
+ * Give streams that are open before the call in an array. The function does not see the streams of another iterable, for example the
+ * values of a `Map`, before their turn. An early error of such a stream ends the process.
  */
 export function writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<ZipChunksEntry>, options: ZipWriteOptions = {}): AsyncGenerator<Uint8Array, void, undefined> {
   const waiting = new WaitingStreams();
