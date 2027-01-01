@@ -37,8 +37,9 @@ export async function zipFileSource(handle: FileHandle): Promise<ZipSource> {
 /** The error of a source that gave fewer bytes than its size promises. */
 export class ShortRead extends Error {}
 
-/** This function reads a range of a source. It throws a `ShortRead` for a part of the range. */
+/** This function reads a range of a source. It throws a `ShortRead` for a part of the range. It does not ask the source for 0 bytes. */
 export async function readRange(source: ZipSource, offset: number, length: number): Promise<Uint8Array> {
+  if (length === 0) return new Uint8Array(0);
   const bytes = await source.read(offset, length);
   if (bytes.byteLength !== length) throw new ShortRead(`The source gave ${bytes.byteLength} bytes, not ${length}.`);
   return bytes;

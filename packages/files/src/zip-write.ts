@@ -214,9 +214,9 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
  * the ZIP64 records are the same as in `writeZipEntries`.
  *
  * An error of a stream or of a check goes to the loop of the caller, also when a read stream cannot open its file. At an error or a
- * `break`, the function stops the stream of the entry and the other streams of an array of entries. When the loop
- * does not start, the methods `return` and `throw` of the result stop the streams of an array. `writeFileAtomic` and `Readable.from` use them after a
- * failure.
+ * `break`, the function stops the stream of the entry and the other streams of an array of entries. The methods `return` and `throw` of
+ * the result do this also before the loop starts, and while a Node stream gives no data. `writeFileAtomic` and `Readable.from` use them
+ * after a failure.
  *
  * Give streams that are open before the call in an array. The function does not see the streams of another iterable, for example the
  * values of a `Map`, before their turn. An early error of such a stream ends the process.

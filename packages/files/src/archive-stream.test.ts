@@ -147,6 +147,16 @@ describe("a source", () => {
     expect(one.ranges.length).toBeLessThanOrEqual(1 + Math.ceil(body.length / (64 * 1024)));
   });
 
+  it("asks for no range of 0 bytes, which HTTP cannot name", async () => {
+    const empty = recorded(writeZipEntries([]));
+    expect(await listZipEntriesFrom(empty)).toEqual({ ok: true, entries: [] });
+    const source = recorded(writeZipEntries([{ name: "a", bytes: new Uint8Array(0), method: 0 }]));
+    const list = await listZipEntriesFrom(source);
+    if (!list.ok) throw new Error(list.error.message);
+    expect(await all(chunksFrom(await streamZipEntryFrom(source, list.entries[0]!)))).toHaveLength(0);
+    expect([...empty.ranges, ...source.ranges].filter(([, length]) => length === 0)).toEqual([]);
+  });
+
   it("has a limit for the central directory of a source, which grows with the limit of entries, and none in memory", async () => {
     const size = 257 * 1024 * 1024;
     // The pages with zeros take no memory. The end record names a directory of 257 MiB
@@ -295,6 +305,31 @@ describe("writeZipChunks", () => {
     readable.destroy(stop);
     expect(await failed).toBe(stop);
     expect(streams.map((stream) => stream.destroyed)).toEqual([true, true]);
+  });
+
+  it.each<[0 | 8, "destroy" | "break"]>([[0, "destroy"], [8, "destroy"], [8, "break"]])("stops a stream that gives no more data during its read: method %i, %s", async (method, way) => {
+    let gave = false;
+    const stalled = new Readable({
+      read() {
+        if (!gave) this.push(randomBytes(200_000));
+        gave = true;
+      },
+    });
+    const chunks = writeZipChunks([{ name: "a", bytes: stalled, method }]);
+    if (way === "break") {
+      // The deflater gives some chunks, while its input waits for data
+      for await (const chunk of chunks) if (chunk.length > 1000) break;
+    } else {
+      const reply = Readable.from(chunks);
+      const closed = new Promise((resolve) => reply.once("close", resolve));
+      // The flow takes each chunk, so the writer then waits for the next one
+      reply.resume();
+      await expect.poll(() => gave && stalled.readableLength === 0).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      reply.destroy();
+      await closed;
+    }
+    expect(stalled.destroyed).toBe(true);
   });
 
   it("takes an array of another realm as bytes, not as a stream", async () => {
