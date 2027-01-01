@@ -193,6 +193,31 @@ describe("ReadAhead", () => {
   });
 });
 
+describe("a root with a glob character in its name", () => {
+  it.each(["[slug]", "{a}", "(x)"])("%s is plain text in an absolute pattern", async (name) => {
+    const top = join(root, name);
+    mkdirSync(join(top, "deep"), { recursive: true });
+    for (const file of ["page.tsx", "deep/page.tsx", "deep/x.ts"]) writeFileSync(join(top, file), "");
+    const base = toPosix(top);
+    const names = (files: readonly string[]): string[] => files.map((file) => toPosix(relative(top, file)));
+    try {
+      expect(names(findFiles({ root: top, include: [`${base}/*.tsx`] }))).toEqual(["page.tsx"]);
+      expect(names(findFiles({ root: top, include: [`${base}/page.tsx`] }))).toEqual(["page.tsx"]);
+      expect(names(await findFilesAsync({ root: top, include: [`${base}/./**//*.tsx`], ignore: [`${base}/deep/**`] }))).toEqual(["page.tsx"]);
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a name of walk with a slash at its start", () => {
+  it("is below the base", async () => {
+    const found: string[] = [];
+    for await (const { name } of walk(root, ["/src/lib", "src/lib", "/"], { skipFolder: () => true })) found.push(name);
+    expect(found).toEqual(["src/lib", "src/lib/b.ts", ".", "a.ts"]);
+  });
+});
+
 describe("a link in a walk with a pattern for folders", () => {
   it("is not a folder", () => {
     symlinkSync(join(root, "src", "lib"), join(root, "src", "link"), "junction");

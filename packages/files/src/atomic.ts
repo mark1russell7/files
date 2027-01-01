@@ -412,7 +412,7 @@ export function writeFileAtomicSync(path: string, data: string | Uint8Array, opt
  * It throws the last error when the time is over, and each other error at once. The file at `from` then stays.
  * It does not flush the file or the folder.
  */
-export function renameWithRetry(from: string, to: string, options: RenameRetryOptions & AbortOptions = {}): Promise<void> {
+export async function renameWithRetry(from: string, to: string, options: RenameRetryOptions & AbortOptions = {}): Promise<void> {
   return runAsync(retrySteps<FileOp, void>({ op: "rename", from, to }, budgetOf("renameRetryMs", options.renameRetryMs, options.signal)), doAsync);
 }
 
@@ -429,7 +429,7 @@ export function renameWithRetrySync(from: string, to: string, options: RenameRet
  * The operation can run many times, so a call that fails must leave nothing behind. On a system other than Windows, the
  * default is one call, because these codes there tell that the user has no permission.
  */
-export function retryWhileLocked<T>(operation: () => T | Promise<T>, options: LockRetryOptions & AbortOptions = {}): Promise<T> {
+export async function retryWhileLocked<T>(operation: () => T | Promise<T>, options: LockRetryOptions & AbortOptions = {}): Promise<T> {
   return runAsync(retrySteps<FileOp, T>({ op: "call", call: operation }, budgetOf("retryMs", options.retryMs, options.signal)), doAsync);
 }
 
@@ -490,6 +490,8 @@ function* staleSteps(folder: string, { olderThanMs }: StaleTempsOptions): Steps<
  *
  * It removes a file only when its last change is more than `options.olderThanMs` ago. Thus the file of a write that still runs stays. A
  * file that is locked, or that the user cannot remove, also stays. For a folder that does not exist, the list is empty.
+ *
+ * After an abort of `options.signal`, the function removes no more files. The files that it removed before do not come back.
  */
 export function removeStaleTemps(folder: string, options: StaleTempsOptions & AbortOptions): Promise<string[]> {
   return runAsync(staleSteps(folder, options), doAsync, options.signal);

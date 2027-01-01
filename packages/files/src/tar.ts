@@ -534,6 +534,8 @@ export async function listTarEntries(source: AsyncIterable<Uint8Array> | Iterabl
   const all = { entries: limitOf("entries", limits.entries, DEFAULT_TAR_LIMITS.entries), totalBytes: limitOf("totalBytes", limits.totalBytes, DEFAULT_TAR_LIMITS.totalBytes) };
   const { signal } = limits;
   const waiting = new WaitingStreams();
+  // After an abort, the list does not start, and it must also stop a stream with no read yet
+  if (isStream(source)) waiting.add(source);
   const stop = (): void => void waiting.release();
   signal?.addEventListener("abort", stop, { once: true });
   let bytes: AsyncIterator<Uint8Array> | undefined;
@@ -548,5 +550,6 @@ export async function listTarEntries(source: AsyncIterable<Uint8Array> | Iterabl
   } finally {
     signal?.removeEventListener("abort", stop);
     await bytes?.return?.();
+    await waiting.release();
   }
 }

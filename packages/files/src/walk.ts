@@ -10,7 +10,7 @@ import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { codeOf, isMissing, noEntry } from "./fs-errors.ts";
 import { folderExpression, normalize } from "./glob-source.ts";
 import { globBase, globToRegExp, isGlob } from "./glob.ts";
-import { isInside, toPosix } from "./paths.ts";
+import { isInside, pathKey, toPosix } from "./paths.ts";
 import { ReadAhead } from "./read-ahead.ts";
 import { perform, runAsync, runSync } from "./steps.ts";
 
@@ -90,11 +90,13 @@ export interface FindAsyncOptions extends FindOptions, AbortOptions {}
 
 /**
  * This function gives the pattern with `/`, relative to `root`, in the form of the paths of a walk. Those paths have no `.`, no empty
- * segment and no `..` after a name. An absolute pattern becomes relative.
+ * segment and no `..` after a name. An absolute pattern becomes relative. The name of `root` can have a glob character, so the function
+ * first removes `root` from a pattern that starts with it.
  * @throws RangeError for a `..` after the first glob character. The folder above a wildcard has no name that the walk can compare.
  */
 function relativePattern(root: string, pattern: string): string {
-  const normalized = normalize(pattern);
+  const full = normalize(pattern);
+  const normalized = isAbsolute(full) ? withoutRoot(root, full) : full;
   const base = globBase(normalized);
   const rest = normalized.slice(base.length);
   if (!isGlob(rest)) return isAbsolute(normalized) ? toPosix(relative(root, normalized)) : normalized;
@@ -103,6 +105,13 @@ function relativePattern(root: string, pattern: string): string {
   const names = rest.split("/").filter((name) => name !== "" && name !== ".");
   const folders = start === "." || start === "" ? "" : `${start}/`;
   return `${folders}${names.join("/")}${rest.endsWith("/") ? "/" : ""}`;
+}
+
+/** This function removes `root` from the start of an absolute pattern with `/`. A pattern for another place does not change. */
+function withoutRoot(root: string, pattern: string): string {
+  const top = toPosix(root).replace(/\/$/, "");
+  const clean = pattern.replace(/(?<=.)\/(?:\.?\/)+/g, "/");
+  return pathKey(clean.slice(0, top.length)) === pathKey(top) && /^\/|^$/.test(clean.slice(top.length)) ? clean.slice(top.length + 1) : pattern;
 }
 
 /**
@@ -465,7 +474,7 @@ export interface WalkOptions {
  * follow a symbolic link, and it gives each path one time, also for the names `a`, `./a` and `a/`. A
  * name that does not exist makes the walk throw the error of `lstat` (`ENOENT`). An entry that goes
  * away during the walk is left out. The name of an entry has no `.` and no empty segment, and the name
- * of `base` itself is `.`.
+ * of `base` itself is `.`. Each name is below `base`, so `/a` is the same as `a`.
  */
 export async function* walk(base: string, names: readonly string[], options: WalkOptions = {}): AsyncGenerator<WalkEntry> {
   const exclude = new Set(Array.from(options.exclude ?? [], (path) => resolve(base, path)));
@@ -480,7 +489,8 @@ export async function* walk(base: string, names: readonly string[], options: Wal
     onLeftOut?.(gone ? { path, reason: "missing", kind: null } : { path, reason: "unreadable", kind, code });
   };
 
-  const own = new Set(names.map((name) => resolve(base, name)));
+  const pathOf = (name: string): string => resolve(base, ...name.split("/"));
+  const own = new Set(names.map(pathOf));
 
   async function* visit(path: string, name: string, named: boolean): AsyncGenerator<WalkEntry> {
     signal?.throwIfAborted();
@@ -513,5 +523,5 @@ export async function* walk(base: string, names: readonly string[], options: Wal
     for (const child of children.sort(byName)) yield* visit(join(path, child), name === "." ? child : `${name}/${child}`, false);
   }
 
-  for (const name of names) yield* visit(resolve(base, name), posix.normalize(toPosix(name)).replace(/(?<=.)\/$/, ""), true);
+  for (const name of names) yield* visit(pathOf(name), posix.normalize(`./${toPosix(name)}`).replace(/(?<=.)\/$/, ""), true);
 }

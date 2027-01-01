@@ -177,6 +177,17 @@ describe("two entries in the same bytes", () => {
     expect(kinds(archive, "a")).toEqual({ read: "bad-record", list: "ok", stream: "bad-record" });
   });
 
+  it("are refused for a record of a list too, in memory and from a source", async () => {
+    const archive = writeZipEntries([{ name: "a", bytes: utf8("hello"), method: 0 }, { name: "b", bytes: utf8("hello"), method: 0 }]);
+    viewOf(archive).setUint16(28, 4, true);
+    const list = listZipEntries(archive);
+    const [entry] = list.ok ? list.entries : [];
+    const source: ZipSource = { size: archive.byteLength, read: async (offset, length) => archive.subarray(offset, offset + length) };
+    const fromSource = await listZipEntriesFrom(source);
+    const [other] = fromSource.ok ? fromSource.entries : [];
+    for (const result of [streamZipEntry(archive, entry!), await streamZipEntryFrom(source, other!)]) expect(result).toMatchObject({ ok: false, error: { kind: "bad-record", entry: "a" } });
+  });
+
   it("are not in an archive whose records are in another order than its data", () => {
     const archive = writeZipEntries([{ name: "a", bytes: utf8("one"), method: 0 }, { name: "b", bytes: utf8("two"), method: 0 }]);
     const [first, last] = centralsOf(archive);

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -203,6 +203,16 @@ describe("the signal of a list", () => {
     };
     await expect(listTarEntries(bodies(), { signal: stop.signal })).rejects.toBe(reason);
     expect(read).toBe(3);
+  });
+
+  it("closes a Node stream when the signal aborted before the list", async () => {
+    // The stream has no reader, so its own error must not end the process
+    const missing = createReadStream(join(tmpdir(), "files-tar-safety-missing", "a.tar"));
+    const idle = new Readable({ read: () => undefined });
+    for (const source of [missing, idle]) {
+      await expect(listTarEntries(source, { signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+      expect(source.destroyed).toBe(true);
+    }
   });
 
   it.each([["tar", (bytes: Buffer): Buffer => bytes], ["tar.gz", (bytes: Buffer): Buffer => gzipSync(bytes)]] as const)("stops a Node stream that gives no more data: %s", async (_name, form) => {

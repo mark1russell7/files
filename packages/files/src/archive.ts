@@ -593,10 +593,15 @@ export interface ZipEntryInfo {
 /** The result of a list: the records, or the error that stopped the list. */
 export type ZipListResult = { readonly ok: true; readonly entries: readonly ZipEntryInfo[] } | { readonly ok: false; readonly error: ArchiveError };
 
-/** This function gives the public record of a central record that passed `refuseRecord`. */
-function entryInfo(record: CentralRecord): ZipEntryInfo {
+/** The place where the data of each listed entry must end. It is not a field of the public record, so a copy of a record has none. */
+const BORDERS = new WeakMap<ZipEntryInfo, number>();
+
+/** This function gives the public record of a central record that passed `refuseRecord`, and keeps its border. */
+function entryInfo(record: CentralRecord & { readonly border: number }): ZipEntryInfo {
   const { name, kind, mode, crc, compressedSize, size, offset, modified } = record;
-  return { name, kind, mode, method: record.method === 0 ? 0 : 8, crc, compressedSize, size, offset, modified };
+  const info: ZipEntryInfo = { name, kind, mode, method: record.method === 0 ? 0 : 8, crc, compressedSize, size, offset, modified };
+  BORDERS.set(info, record.border);
+  return info;
 }
 
 /** These steps give the record of each entry of an archive of `size` bytes. */
@@ -703,35 +708,37 @@ const INFLATE_INPUT = 16 * 1024;
 export function streamZipEntry(bytes: Uint8Array, file: string | ZipEntryInfo, limits: ZipStreamLimits = {}): ZipStreamResult {
   const entryLimit = limitOf("entryBytes", limits.entryBytes, DEFAULT_ZIP_STREAM_LIMITS.entryBytes);
   const entryCount = limitOf("entries", limits.entries, DEFAULT_ZIP_STREAM_LIMITS.entries);
-  const found = typeof file === "string" ? findFile(bytes, file, entryCount) : { ok: true as const, entry: file, border: undefined };
+  const found = typeof file === "string" ? findFile(bytes, file, entryCount) : { ok: true as const, entry: file };
   if (!found.ok) return found;
-  const { entry, border } = found;
-  const located = fromBytes(bytes, streamStart(border === undefined ? entry : { ...entry, border }, bytes.byteLength, entryLimit));
+  const { entry } = found;
+  const located = fromBytes(bytes, streamStart(entry, bytes.byteLength, entryLimit));
   if (!located.ok) return located;
   const data = bytes.subarray(located.start, located.start + entry.compressedSize);
   return { ok: true, entry, chunks: { [Symbol.asyncIterator]: () => entryChunks(parts(data, entry.method === 0 ? STREAM_CHUNK : INFLATE_INPUT), entry) } };
 }
 
 /** This function finds the record of the file `name` in the central directory. */
-function findFile(bytes: Uint8Array, name: string, entryCount: number): { readonly ok: true; readonly entry: ZipEntryInfo; readonly border: number } | { readonly ok: false; readonly error: ArchiveError | ZipMissingEntry } {
+function findFile(bytes: Uint8Array, name: string, entryCount: number): { readonly ok: true; readonly entry: ZipEntryInfo } | { readonly ok: false; readonly error: ArchiveError | ZipMissingEntry } {
   const directory = fromBytes(bytes, readRecords(bytes.byteLength, entryCount));
   if (!directory.ok) return directory;
   const found = directory.records.find((record) => record.name === name && !isFolder(record));
   if (found === undefined) return { ok: false, error: { kind: "missing", message: "The archive has no file of the name.", entry: name } };
-  return refuseRecord(found) ?? { ok: true, entry: entryInfo(found), border: found.border };
+  return refuseRecord(found) ?? { ok: true, entry: entryInfo(found) };
 }
 
 /** These steps find the start of the data of an entry for a stream, after the check of its size. */
-function* streamStart(entry: ZipEntryInfo & { readonly border?: number }, size: number, entryLimit: number): Steps<{ readonly ok: true; readonly start: number } | Failure> {
+function* streamStart(entry: ZipEntryInfo, size: number, entryLimit: number): Steps<{ readonly ok: true; readonly start: number } | Failure> {
   if (entry.size > entryLimit) return fail("limit", `The entry has ${entry.size} bytes, more than the limit of ${entryLimit}.`, entry.name);
-  return yield* locateData(entry, size);
+  const border = BORDERS.get(entry);
+  return yield* locateData(border === undefined ? entry : { ...entry, border }, size);
 }
 
 /**
  * This function starts a stream of the uncompressed bytes of `entry` of an archive that is not in memory. The entry is a record of
  * `listZipEntriesFrom` with the same source. Memory holds one chunk, so the archive and the entry can be larger than the memory.
  *
- * The checks and the errors are the same as in `streamZipEntry`. Only an error of the source itself rejects the promise, and the loop
+ * The checks and the errors are the same as in `streamZipEntry`. Give the record itself, and not a copy.
+ * For a copy, the function does not see that the data goes into the next entry. Only an error of the source itself rejects the promise, and the loop
  * over `chunks` throws it with no change. Do not close the handle of the source before the loop ends.
  */
 export async function streamZipEntryFrom(source: ZipSource, entry: ZipEntryInfo, limits: Pick<ZipStreamLimits, "entryBytes"> = {}): Promise<ZipStreamResult> {

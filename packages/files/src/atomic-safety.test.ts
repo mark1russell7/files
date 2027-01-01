@@ -129,7 +129,8 @@ describe.skipIf(IS_WINDOWS).each(forms)("%s and the mode of the file", (_name, w
     // The umask is of the process, so the write runs in its own process
     const code = `process.umask(0o027); const { writeFileAtomic, writeFileAtomicSync } = await import(process.argv[1]);
       await writeFileAtomic("async.txt", "x"); writeFileAtomicSync("sync.txt", "x");`;
-    const run = spawnSync(process.execPath, ["--input-type=module", "-e", code, new URL("./atomic.ts", import.meta.url).href], { cwd: folder, encoding: "utf8" });
+    const types = process.features.typescript ? [] : ["--experimental-strip-types"];
+    const run = spawnSync(process.execPath, [...types, "--input-type=module", "-e", code, new URL("./atomic.ts", import.meta.url).href], { cwd: folder, encoding: "utf8" });
     expect(run.status, run.stderr).toBe(0);
     expect(readdirSync(folder).map((name) => [name, modeOf(join(folder, name))])).toEqual([["async.txt", 0o640], ["sync.txt", 0o640]]);
   });
@@ -215,6 +216,33 @@ it("writeFileAtomic with a signal that does not abort writes the file, and the s
   await writeFileAtomic(join(folder, "data.txt"), Readable.from([Buffer.from("new")]), { signal });
   expect(readFileSync(join(folder, "data.txt"), "utf8")).toBe("new");
   expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+});
+
+describe("a function that gives a promise", () => {
+  it.each<[string, () => Promise<unknown>]>([
+    ["renameWithRetry", () => renameWithRetry("a", "b", { renameRetryMs: Number.NaN })],
+    ["retryWhileLocked", () => retryWhileLocked(() => 1, { retryMs: Number.NaN })],
+  ])("%s rejects it for a wrong time, and does not throw", async (_name, call) => {
+    await expect(call()).rejects.toThrow(RangeError);
+  });
+});
+
+describe("removeStaleTemps with a signal", () => {
+  it("removes no more files after an abort", async () => {
+    const names = Array.from({ length: 50 }, (_, index) => `.data.${String(index).padStart(16, "0")}.tmp`);
+    for (const name of names) {
+      writeFileSync(join(folder, name), "x");
+      utimesSync(join(folder, name), new Date(0), new Date(0));
+    }
+    const reason = new Error("stop");
+    await expect(removeStaleTemps(folder, { olderThanMs: 1, signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(readdirSync(folder)).toHaveLength(50);
+    const stop = new AbortController();
+    const removed = removeStaleTemps(folder, { olderThanMs: 1, signal: stop.signal });
+    stop.abort(reason);
+    await expect(removed).rejects.toBe(reason);
+    expect(readdirSync(folder)).toHaveLength(50);
+  });
 });
 
 /** The two forms of the removal of old temporary files. */

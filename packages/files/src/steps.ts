@@ -26,7 +26,8 @@ export function runSync<Request, T>(steps: Generator<Request, T, unknown>, answe
 
 /**
  * This function does the steps with an async `answer`, in the same way as `runSync`. Each request gives the event loop a turn. After an
- * abort of `signal`, the function does no more requests and throws the reason of the signal. Use it only for steps that read.
+ * abort of `signal`, the function does no more requests and throws the reason of the signal. Use it only for steps that
+ * leave nothing half done between two requests, for example steps that read.
  */
 export async function runAsync<Request, T>(steps: Generator<Request, T, unknown>, answer: (request: Request) => Promise<unknown>, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
