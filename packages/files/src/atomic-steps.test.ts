@@ -10,7 +10,17 @@ import type * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renameWithRetry, renameWithRetrySync, writeFileAtomic, writeFileAtomicSync, type RenameRetryOptions, type WriteFileAtomicOptions } from "./atomic.ts";
+import {
+  renameWithRetry,
+  renameWithRetrySync,
+  retryWhileLocked,
+  retryWhileLockedSync,
+  writeFileAtomic,
+  writeFileAtomicSync,
+  type LockRetryOptions,
+  type RenameRetryOptions,
+  type WriteFileAtomicOptions,
+} from "./atomic.ts";
 
 const watch = vi.hoisted(() => ({
   /** This function runs before each operation. A throw is the fault of the operation. */
@@ -306,6 +316,118 @@ describe.each(forms)("%s: the rename alone", (_name, _write, rename) => {
     else await expect(rename(from, to)).rejects.toMatchObject({ code: "EPERM" });
     expect(calls).toBe(IS_WINDOWS ? 2 : 1);
   });
+});
+
+describe.each(forms)("%s: a lock at each step", (_name, write) => {
+  /** The steps that name a path. `unlink` is the removal of the temporary file after a failed flush. */
+  const steps = ["realpath", "stat", "create", "rename", "unlink"] as const;
+
+  /** This function locks the step `locked` for its first `times` calls. It counts the calls of the step. */
+  const lock = (locked: string, times: number): { calls: number } => {
+    const count = { calls: 0 };
+    watch.before = (op) => {
+      if (locked === "unlink" && op === "fsync") throw coded("EIO");
+      if (op !== locked) return;
+      count.calls += 1;
+      if (count.calls <= times) throw coded("EBUSY");
+    };
+    return count;
+  };
+
+  it.each(steps)("tries %s again until the lock goes, and leaves no temporary file", async (step) => {
+    const path = join(folder, "data.txt");
+    real.writeFileSync(path, "old");
+    const count = lock(step, 2);
+    const done = write(path, "new", { renameRetryMs: 5000 });
+    if (step === "unlink") await expect(done).rejects.toMatchObject({ code: "EIO" });
+    else await done;
+    expect(count.calls).toBe(3);
+    expect(real.readFileSync(path, "utf8")).toBe(step === "unlink" ? "old" : "new");
+    expect(real.readdirSync(folder)).toEqual(["data.txt"]);
+  });
+
+  it("shares one time between the steps", async () => {
+    const path = join(folder, "data.txt");
+    real.writeFileSync(path, "old");
+    let now = 1000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const calls = { rename: 0, unlink: 0 };
+    try {
+      watch.before = (op) => {
+        if (op !== "rename" && op !== "unlink") return;
+        calls[op] += 1;
+        // Each try of a locked step takes 60 ms of the clock
+        now += 60;
+        throw coded("EBUSY");
+      };
+      await expect(write(path, "new", { renameRetryMs: 200 })).rejects.toMatchObject({ code: "EBUSY" });
+    } finally {
+      clock.mockRestore();
+    }
+    // The rename takes the time, so the removal gets one try
+    expect(calls.rename).toBeGreaterThan(1);
+    expect(calls.rename).toBeLessThanOrEqual(4);
+    expect(calls.unlink).toBe(1);
+  });
+});
+
+/** The two forms of the retry of each operation. */
+const retries: [string, <T>(operation: () => T, options?: LockRetryOptions) => Promise<T>][] = [
+  ["retryWhileLocked", (operation, options) => retryWhileLocked(operation, options)],
+  ["retryWhileLockedSync", (operation, options) => Promise.resolve().then(() => retryWhileLockedSync(operation, options))],
+];
+
+describe.each(retries)("%s", (_name, retry) => {
+  it.each(["EPERM", "EACCES", "EBUSY"])("calls the operation again after %s, and gives its value", async (code) => {
+    let calls = 0;
+    const value = await retry(
+      () => {
+        calls += 1;
+        if (calls <= 2) throw coded(code);
+        return `call ${calls}`;
+      },
+      { retryMs: 5000 },
+    );
+    expect(value).toBe("call 3");
+  });
+
+  it("throws the last error after the time, and each other error at once", async () => {
+    let calls = 0;
+    const fails = (code: string) => (): never => {
+      calls += 1;
+      throw Object.assign(coded(code), { call: calls });
+    };
+    await expect(retry(fails("EBUSY"), { retryMs: 50 })).rejects.toSatisfy((error: { call: number }) => error.call === calls && calls > 1);
+    calls = 0;
+    await expect(retry(fails("ENOENT"), { retryMs: 5000 })).rejects.toMatchObject({ code: "ENOENT", call: 1 });
+    await expect(retry(() => Promise.reject(new Error("no code")), { retryMs: 5000 })).rejects.toThrow("no code");
+  });
+
+  it("calls the operation one time by default on a platform that is not Windows", async () => {
+    let calls = 0;
+    const once = retry(() => {
+      calls += 1;
+      if (calls === 1) throw coded("EPERM");
+      return calls;
+    });
+    if (IS_WINDOWS) expect(await once).toBe(2);
+    else await expect(once).rejects.toMatchObject({ code: "EPERM" });
+    expect(calls).toBe(IS_WINDOWS ? 2 : 1);
+  });
+});
+
+it("retryWhileLocked waits for the promise of the operation", async () => {
+  let calls = 0;
+  const value = await retryWhileLocked(
+    async () => {
+      await Promise.resolve();
+      calls += 1;
+      if (calls === 1) throw coded("EBUSY");
+      return calls;
+    },
+    { retryMs: 5000 },
+  );
+  expect(value).toBe(2);
 });
 
 /** The contents of a file: short bytes, so a part of one content is often not a part of another one. */

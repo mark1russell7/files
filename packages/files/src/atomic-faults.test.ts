@@ -221,14 +221,14 @@ describe.each(forms)("%s and the flush of the folder", (_name, write) => {
 describe.each(forms)("%s and other faults", (_name, write) => {
   it("throws an error of realpath other than a missing file", async () => {
     faults.realpath = { left: 1, error: coded("EACCES") };
-    await expect(write(join(folder, "data.txt"), "data")).rejects.toMatchObject({ code: "EACCES" });
+    await expect(write(join(folder, "data.txt"), "data"), { renameRetryMs: 0 }).rejects.toMatchObject({ code: "EACCES" });
     expect(await fsPromises.readdir(folder)).toEqual([]);
   });
 
   it("throws an error of stat other than a missing file", async () => {
     await fsPromises.writeFile(join(folder, "data.txt"), "old");
     faults.stat = { left: 1, error: coded("EACCES") };
-    await expect(write(join(folder, "data.txt"), "data")).rejects.toMatchObject({ code: "EACCES" });
+    await expect(write(join(folder, "data.txt"), "data"), { renameRetryMs: 0 }).rejects.toMatchObject({ code: "EACCES" });
     expect(await fsPromises.readFile(join(folder, "data.txt"), "utf8")).toBe("old");
   });
 

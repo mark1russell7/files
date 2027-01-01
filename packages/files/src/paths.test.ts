@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, posix, resolve, sep, win32 } from "node:path";
+import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { expandHome, findUp, isInside, nameKey, pathKey, pathKeys, resolvePath, samePath, toPosix } from "./paths.ts";
+import { expandHome, findUp, isInside, nameKey, pathInside, pathKey, pathKeys, resolvePath, samePath, toPosix } from "./paths.ts";
 
 const HOME = resolve("/home/user");
 
@@ -94,7 +95,67 @@ describe("toPosix", () => {
   });
 });
 
+describe("pathInside", () => {
+  it("gives the path below the folder with / on each system", () => {
+    expect(pathInside("/work", "/work/a/b.ts", "linux")).toBe("a/b.ts");
+    expect(pathInside("/work/", "/work/a/", "linux")).toBe("a");
+    expect(pathInside("C:\\Work", "c:\\work\\Sub\\A.ts", "win32")).toBe("Sub/A.ts");
+    expect(pathInside("C:/Work", "\\\\?\\C:\\Work\\a.ts", "win32")).toBe("a.ts");
+    expect(pathInside(resolve("/work"), resolve("/work/a/b"))).toBe("a/b");
+  });
+
+  it("keeps a name that starts with two dots inside the folder", () => {
+    for (const name of ["..x", "..x/a.json", "...", "..a/../..b"]) expect(pathInside("/work", `/work/${name}`, "linux"), name).toBe(posix.normalize(name));
+    expect(pathInside("C:\\work", "C:\\work\\..x.json", "win32")).toBe("..x.json");
+  });
+
+  it("gives an empty text for the folder itself, and undefined for a path outside", () => {
+    expect(pathInside("/work", "/work/", "linux")).toBe("");
+    for (const path of ["/", "/work2", "/work/..", "/work/../x", "/other/work"]) expect(pathInside("/work", path, "linux"), path).toBeUndefined();
+    for (const path of ["D:\\work\\a", "C:\\", "C:\\work2", "\\\\server\\share\\a"]) expect(pathInside("C:\\work", path, "win32"), path).toBeUndefined();
+  });
+
+  it("keeps a backslash in a name of Linux", () => {
+    expect(pathInside("/work", "/work/a\\b", "linux")).toBe("a\\b");
+  });
+
+  it("gives back each path that a join makes, and agrees with isInside", () => {
+    const name = fc.oneof(fc.constantFrom("..", ".", "..x", "...", "a", "B", "a b"), fc.stringMatching(/^[a-zA-Z0-9._ -]{1,4}$/));
+    const platforms = fc.constantFrom<NodeJS.Platform>("linux", "win32");
+    fc.assert(
+      fc.property(fc.array(name, { maxLength: 4 }), fc.array(name, { maxLength: 5 }), platforms, (folders, names, platform) => {
+        const rules = platform === "win32" ? win32 : posix;
+        const folder = rules.join(platform === "win32" ? "C:\\" : "/", ...folders);
+        const path = rules.join(folder, ...names);
+        const inside = pathInside(folder, path, platform);
+        expect(isInside(folder, path, platform)).toBe(inside !== undefined);
+        if (inside !== undefined) expect(samePath(rules.join(folder, inside), path, platform)).toBe(true);
+        if (!names.includes("..")) expect(inside).toBe(names.filter((one) => one !== ".").join("/"));
+      }),
+    );
+  });
+});
+
 describe("the keys of a path", () => {
+  it("gives one key for the two forms of a folder that samePath finds equal", () => {
+    const pairs: [NodeJS.Platform, string, string, string][] = [
+      ["linux", "/srv/a/", "/srv/a", "/srv/a"],
+      ["linux", "/", "/", "/"],
+      ["win32", "C:\\Git\\", "c:/git", "c:/git"],
+      ["win32", "C:\\", "c:/", "c:/"],
+      ["win32", "\\\\?\\C:\\Git", "C:\\git\\", "c:/git"],
+      ["win32", "\\\\?\\UNC\\server\\share\\a", "\\\\Server\\share\\a\\", "//server/share/a"],
+    ];
+    for (const [platform, left, right, key] of pairs) {
+      expect(samePath(left, right, platform), left).toBe(true);
+      expect([pathKey(left, platform), pathKey(right, platform)], left).toEqual([key, key]);
+    }
+    expect(pathKey("/Users/A/", "darwin")).toBe("/users/a");
+    // On Linux, a name can have a colon
+    expect(pathKey("a:/", "linux")).toBe("a:");
+    expect(pathKey("", "linux")).toBe("");
+  });
+
   it("gives one key for a path of Windows or macOS in each case and with each separator", () => {
     expect(pathKey("C:\\Git\\A.txt", "win32")).toBe("c:/git/a.txt");
     expect(pathKey("/Users/A", "darwin")).toBe("/users/a");

@@ -20,7 +20,7 @@ export type EntryKind = "file" | "directory" | "symlink" | "other";
 /**
  * The reasons why a walk left out a path.
  *
- * - `skipped`: the name of the folder is in the option `skip`. The walk did not enter the folder.
+ * - `skipped`: the name of the folder is in the option `skip`, or `skipFolder` gives `true` for it. The walk did not enter the folder.
  * - `ignored`: an ignore pattern matches the path, or the path is in the option `exclude`. The walk did not enter an
  *   ignored folder that it found.
  * - `link`: `findFiles` gives no link that a wildcard finds, and no walk enters a link that it finds.
@@ -61,6 +61,12 @@ export interface FindOptions {
    * folder that a pattern names, for example `node_modules/a` of `node_modules/a/*.js`.
    */
   readonly skip?: readonly string[] | undefined;
+  /**
+   * This function gets the absolute path of each other folder that the walk finds and is about to enter or to give. With
+   * `true`, the walk does not enter the folder and does not give it. Use it when a name is not sufficient, for example for
+   * a folder that has its own `.git`.
+   */
+  readonly skipFolder?: ((path: string) => boolean) | undefined;
   /** The value `false` keeps the dot entries out of the wildcards. The default is `true`. */
   readonly dot?: boolean | undefined;
   /**
@@ -305,7 +311,7 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
           const matched = !filesOnly && matches(path);
           // No pattern can match this folder or an entry below it, so the walk leaves out nothing here
           if (!enters && !matched) continue;
-          if (skip.has(entry.name)) findings.leave(path, "skipped", kind);
+          if (skip.has(entry.name) || options.skipFolder?.(path) === true) findings.leave(path, "skipped", kind);
           else if (isIgnored(path, kind)) findings.leave(path, "ignored", kind);
           else {
             if (matched) findings.add(path, kind);
@@ -405,6 +411,11 @@ export interface WalkOptions {
   /** The absolute paths that the walk leaves out, with their contents. */
   readonly exclude?: ReadonlySet<string> | undefined;
   /**
+   * This function gets the absolute path of each folder that the walk finds below the names. With `true`, the walk leaves
+   * out the folder with its contents, for example each `node_modules`. The walk always enters a folder of the names.
+   */
+  readonly skipFolder?: ((path: string) => boolean) | undefined;
+  /**
    * The walk calls this function for each path that it leaves out, at that time. With this function, a folder that is not
    * readable and a name that does not exist do not end the walk. Without it, the walk throws the error.
    */
@@ -445,6 +456,10 @@ export async function* walk(base: string, names: readonly string[], options: Wal
       return failed(path, null, error, named);
     }
     const kind = kindOf(stats);
+    if (kind === "directory" && !named && options.skipFolder?.(path) === true) {
+      onLeftOut?.({ path, reason: "skipped", kind });
+      return;
+    }
     yield { name, path, kind, stats };
     if (kind !== "directory") return;
     let children: string[];
