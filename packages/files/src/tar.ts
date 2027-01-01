@@ -59,8 +59,8 @@ export const DEFAULT_TAR_LIMITS: { readonly entries: number; readonly totalBytes
  * - `not-tar`: the bytes do not start with a tar header, and they are not an archive with no entries.
  * - `truncated`: the bytes end in the body of an entry or in the gzip data.
  * - `bad-record`: a header is damaged, tar programs read it in different ways, or a name is not valid UTF-8.
- * - `limit`: the archive has more entries, more headers or more bytes than a limit. It is also the kind for an extended header of more
- *   than 1 MiB or 16,384 records, and for an archive of more than 1 MiB of zeros.
+ * - `limit`: the archive has more entries, more headers or more bytes than a limit. An extended header of more than 1 MiB or
+ *   16,384 records has this kind too. An archive of more than 1 MiB of zeros also has it.
  * - `gunzip`: the gzip data is not valid.
  */
 export const TAR_ERROR_KINDS = ["not-tar", "truncated", "bad-record", "limit", "gunzip"] as const;

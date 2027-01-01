@@ -36,6 +36,7 @@ import { budgetOf, isLocked, REAL_SYSTEM, retrySteps, type Budget, type SleepOp 
 import { perform, runAsync, runSync } from "./steps.ts";
 import { isStream, WaitingStreams } from "./waiting-streams.ts";
 
+export type { AbortOptions } from "./abort.ts";
 export { WINDOWS_RENAME_RETRY_MS } from "./lock-retry.ts";
 
 /** The options of `retryWhileLocked()` and `retryWhileLockedSync()`. */
@@ -127,7 +128,7 @@ function* targetOf(path: string, budget: Budget): Steps<string> {
 }
 
 /**
- * The state of the target, or undefined when the target does not exist. A rename would replace a FIFO, a socket or a device by a normal
+ * The state of the target, or undefined when the target does not exist. A rename replaces a FIFO, a socket or a device by a normal
  * file, so the function refuses them. The rename itself refuses a folder.
  */
 function* stateOf(target: string, budget: Budget): Steps<Stats | undefined> {
@@ -145,7 +146,7 @@ function* stateOf(target: string, budget: Budget): Steps<Stats | undefined> {
 /** The setuid and the setgid bit. A program with one of them runs with the rights of its owner or of its group. */
 const SPECIAL = 0o6000;
 
-/** The permission bits that the new file keeps from the target. With a new owner or group, a special bit would give the rights of another user. */
+/** The permission bits that the new file keeps from the target. With a new owner or group, a special bit gives the rights of another user. */
 function* keptModeOf(target: Stats, handle: Handle): Steps<number> {
   const mode = target.mode & 0o7777;
   if ((mode & SPECIAL) === 0) return mode;
@@ -487,7 +488,7 @@ function* staleSteps(folder: string, { olderThanMs }: StaleTempsOptions): Steps<
  * This function removes the temporary files that stopped processes left in `folder`, and gives their paths. It looks for the default names
  * of `writeFileAtomic()` only, and it does not go into the folders below.
  *
- * It removes a file only when its last change is more than `options.olderThanMs` ago. Thus the file of a write that runs now stays. A
+ * It removes a file only when its last change is more than `options.olderThanMs` ago. Thus the file of a write that still runs stays. A
  * file that is locked, or that the user cannot remove, also stays. For a folder that does not exist, the list is empty.
  */
 export function removeStaleTemps(folder: string, options: StaleTempsOptions & AbortOptions): Promise<string[]> {

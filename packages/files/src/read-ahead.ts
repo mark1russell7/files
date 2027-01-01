@@ -2,7 +2,7 @@
 
 /** The most reads at one time. Node.js does four operations of the file system at one time by default, and some more wait for a turn. */
 const MAX_RUNNING = 16;
-/** The most results that wait for the walk. Without this limit, a slow walk would hold the entries of each folder of a tree. */
+/** The most results that wait for the walk. Without this limit, a slow walk holds the entries of each folder of a tree. */
 const MAX_READY = 256;
 
 /**

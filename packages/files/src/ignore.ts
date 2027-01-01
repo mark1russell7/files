@@ -20,7 +20,7 @@ import { GroupNames, setEnd, setSource, starred } from "./wildcards.ts";
 /** The options of the rules. */
 export interface IgnoreOptions {
   /**
-   * The value `true` compares the letters `A` to `Z` with no case, as git does with `core.ignoreCase`. git sets that option for a repository
+   * The value `true` compares the letters `A` to `Z` with no case, as git does with `core.ignoreCase`. git sets that option
    * on Windows and macOS. The default is `false`.
    */
   readonly ignoreCase?: boolean | undefined;
@@ -44,8 +44,10 @@ export interface IgnoreRule {
 }
 
 /**
- * This function compiles the rules of one `.gitignore` text from the folder `base`. It gives `null` when a rule is not
- * certain, for example a POSIX class `[[:alpha:]]` or a set with no end. Then the caller knows that the rules are not complete.
+ * This function compiles the rules of one `.gitignore` text from the folder `base`. It gives `null` when a rule is not certain.
+ * Examples are a POSIX class `[[:alpha:]]` and a set with no end. With `ignoreCase`, a capital letter of a set that is not in a range is
+ * also not certain. For example, git matches no name with the `A` of `[A]`, but it matches `b` with `[A-C]`. Then the caller knows that
+ * the rules are not complete.
  *
  * The function cannot read the option `core.ignoreCase` of a repository. Thus the caller gives `ignoreCase`.
  */
@@ -63,7 +65,7 @@ export function compileIgnore(text: string, base: string, options: IgnoreOptions
     if (line === "") continue;
     const anchored = line.includes("/");
     if (line.startsWith("/")) line = line.slice(1);
-    const source = globSource(bytesOf(line));
+    const source = globSource(bytesOf(line), flags !== "");
     if (source === null) return null;
     rules.push({ regex: new RegExp(`^${source}$`, flags), negate, dirOnly, anchored, base });
   }
@@ -95,7 +97,7 @@ function bytesOf(text: string): string {
 const ANY_FOLDER = "(?:[^/]*/)";
 
 /** This function translates one glob of git (wildmatch with the path flag) to the source of a regular expression, or `null`. */
-function globSource(glob: string): string | null {
+function globSource(glob: string, ignoreCase: boolean): string | null {
   const names = new GroupNames();
   const blocks: string[] = [];
   let block = "";
@@ -131,6 +133,7 @@ function globSource(glob: string): string | null {
       const end = setEnd(glob, at);
       const body = glob.slice(at + 1, end);
       if (end === -1 || body.includes("[:") || body.includes("\\")) return null;
+      if (ignoreCase && hasCapital(body)) return null;
       add(`(?!/)${setSource(glob, at, end)}`);
       at = end;
     } else if (char === "\\") {
@@ -143,6 +146,11 @@ function globSource(glob: string): string | null {
   }
   endSegment("");
   return starred(names, ANY_FOLDER, [...blocks, block]);
+}
+
+/** This function tells if the text of a set has a capital letter that is not in a range. Only the first end of a range in the wrong order stays. */
+function hasCapital(body: string): boolean {
+  return /[A-Z]/.test(body.replace(/(.)-(.)/g, (_range, from: string, to: string) => (from <= to ? "" : from)));
 }
 
 /** This function escapes one character for a regular expression. */

@@ -49,7 +49,7 @@ function triple(bits: number, special: boolean, mark: string): string {
  * The set-user-ID and set-group-ID bits give `s` or `S`, and the sticky bit gives `t` or `T`.
  * The lower case letter tells that the `x` bit is also set. Thus `4755` gives `-rwsr-xr-x`, and `1776` gives `-rwxrwxrwT`.
  *
- * @throws RangeError when `mode` is a text that is not 1 to 4 octal digits, or a number that is not an integer of 0 or more.
+ * @throws RangeError when `mode` is a text that is not 1 to 4 octal digits. It is also the error of a number below 0 or with a fraction.
  */
 export function lsMode(mode: string | number): string {
   const value = modeValue(mode);
@@ -63,7 +63,7 @@ export function lsMode(mode: string | number): string {
  * This function gives the mode as `stat -c %a` writes it: the octal digits with no zero at the start.
  * Thus `0644` gives `644`, `4755` gives `4755`, and `000` gives `0`.
  *
- * @throws RangeError when `mode` is a text that is not 1 to 4 octal digits, or a number that is not an integer of 0 or more.
+ * @throws RangeError when `mode` is a text that is not 1 to 4 octal digits. It is also the error of a number below 0 or with a fraction.
  */
 export function statMode(mode: string | number): string {
   return modeValue(mode).toString(8);

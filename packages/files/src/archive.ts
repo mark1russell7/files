@@ -57,6 +57,7 @@ export type { ArchiveEntryKind } from "./zip-records.ts";
 export { zipFileSource, type ZipSource } from "./zip-source.ts";
 export { writeZipChunks, writeZipEntries, type ZipChunksEntry, type ZipWriteEntry, type ZipWriteFields, type ZipWriteOptions } from "./zip-write.ts";
 export { ESCAPE_REASONS, findEscapes, type ArchiveEscape, type EscapeEntry, type EscapeReason } from "./archive-escape.ts";
+export type { AbortOptions } from "./abort.ts";
 export { DEFAULT_TAR_LIMITS, TAR_ERROR_KINDS, listTarEntries, type TarEntryInfo, type TarEntryKind, type TarError, type TarErrorKind, type TarLimits, type TarListResult } from "./tar.ts";
 
 /** One entry of an archive. */
@@ -107,7 +108,7 @@ export const DEFAULT_ARCHIVE_LIMITS: { readonly entryBytes: number; readonly tot
  * - `not-zip`: the bytes have no end record of a ZIP archive.
  * - `truncated`: a record or the data of an entry goes past the end of the bytes.
  * - `bad-record`: a record has a wrong signature or a wrong field, or the central directory does not have the size of its records. It is
- *   also the kind for two files of one name, for two entries in the same bytes and for a local header with another name.
+ *   also the kind for two files of one name and for two entries in the same bytes. A local header with another name has this kind too.
  * - `zip64`: a field tells that its value is in a ZIP64 record, and that record is not there or is not valid.
  * - `multi-disk`: the archive is on more than one disk.
  * - `encrypted`: an entry is encrypted.
@@ -250,7 +251,7 @@ function findEnd(view: DataView): number {
  * directory. It gives the entries of folders only with the option `folders`: the kind `directory` and no bytes.
  *
  * It refuses an entry with 4 GiB or more of deflate data, also with a higher limit. Use `streamZipEntry` for such an entry.
- * It gives an error for a bad archive, and it throws a `RangeError` only for a limit that is not a number of 0 or more.
+ * It gives an error for a bad archive. It throws a `RangeError` only for a limit that is less than 0 or not a number.
  *
  * A name with the UTF-8 flag is read as UTF-8. Another name is read as UTF-8 when its bytes are valid UTF-8, else as code
  * page 437. The time comes from the extended timestamp field when the entry has one. Otherwise the function reads
@@ -615,9 +616,9 @@ function* listSteps(size: number, limits: Pick<ArchiveOptions, "entries" | "fold
  * This function gives the record of each entry of the ZIP archive in `bytes`, in the order of the central directory. It
  * inflates no data and reads no local header. It gives the folder entries only with the option `folders`.
  *
- * The function sees the faults of the end records and of the central directory: a wrong count, an encrypted entry, an unknown method, two
- * files of one name and two entries in the same bytes. It does not see the faults that are only in a local header or in the data of an
- * entry, for example another name, a wrong CRC-32 or data that is cut off. `readZipEntries` and the streams see these. The function
+ * The function sees the faults of the end records and of the central directory. Examples are a wrong count, an encrypted entry, an unknown
+ * method, two files of one name and two entries in the same bytes. It does not see the faults that are only in a local header or in the
+ * data of an entry. Examples are another name, a wrong CRC-32 and cut data. `readZipEntries` and the streams see these. The function
  * applies only the limit `entries`. The names and the times are the same as the names and the times of `readZipEntries`.
  */
 export function listZipEntries(bytes: Uint8Array, limits: Pick<ArchiveOptions, "entries" | "folders"> = {}): ZipListResult {

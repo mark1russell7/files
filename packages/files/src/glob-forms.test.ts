@@ -120,6 +120,13 @@ describe("the option ignoreCase of the ignore rules", () => {
     expect(isIgnored("BUILD", false, compileIgnore("Build\n", "")!)).toBe(false);
   });
 
+  it("gives null for a set with a capital letter out of a range, because git matches no name with that letter", () => {
+    const certain = (rule: string): boolean => compileIgnore(rule, "", { ignoreCase: true }) !== null;
+    expect(["[A]x", "[!aB]x", "[C-A]x", "[a-cD]x"].map(certain)).toEqual([false, false, false, false]);
+    expect(["[a]x", "[A-C]x", "[!A-Ca-c]x", "[c-A]x", "Ax"].map(certain)).toEqual([true, true, true, true, true]);
+    expect(compileIgnore("[A]x", "")).not.toBeNull();
+  });
+
   it("applies to the folder of the rules too", () => {
     const rules = compileIgnore("x\n", "Packages/Éa", { ignoreCase: true })!;
     expect(["packages/Éa/X", "packages/éa/x", "packages/Éab/x", "x"].map((path) => isIgnored(path, false, rules))).toEqual([true, false, false, false]);

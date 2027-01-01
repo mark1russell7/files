@@ -70,6 +70,23 @@ describe("an ignore pattern", () => {
   });
 });
 
+describe("a folder that an ignore pattern matches", () => {
+  it("is one gap of findFiles, and the walk does not look for its files", () => {
+    for (const ignore of ["logs/", "logs"]) {
+      const gaps: string[] = [];
+      expect(files({ include: ["logs*/**"], ignore: [ignore], onLeftOut: (one) => gaps.push(`${one.reason} ${one.kind} ${name(one.path)}`) })).toEqual([]);
+      expect(gaps).toEqual(["ignored directory logs"]);
+    }
+  });
+
+  it("is not in the result when a pattern names it as its base, and its contents are", () => {
+    const gaps: string[] = [];
+    expect(entries({ include: ["src/lib/**"], ignore: ["src/lib"], onLeftOut: (one) => gaps.push(`${one.reason} ${name(one.path)}`) })).toEqual(["src/lib/b.ts", "src/lib/deep", "src/lib/deep/c.ts"]);
+    expect(gaps).toEqual(["ignored src/lib"]);
+    expect(entries({ include: ["src/lib/**"] })[0]).toBe("src/lib");
+  });
+});
+
 describe("walk", () => {
   const names = async (from: readonly string[], options?: WalkOptions): Promise<string[]> => {
     const found: string[] = [];

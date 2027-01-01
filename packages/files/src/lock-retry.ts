@@ -48,7 +48,7 @@ export interface Budget {
 
 /**
  * This function gives the time of one call: the option `name` of the caller, or the default of the platform.
- * @throws RangeError when the option is not a number of 0 or more.
+ * @throws RangeError when the option is less than 0 or not a number.
  */
 export function budgetOf(name: string, ms: number | undefined, signal?: AbortSignal, system: RetrySystem = REAL_SYSTEM): Budget {
   return { left: limitOf(name, ms, system.isWindows() ? WINDOWS_RENAME_RETRY_MS : 0), signal, system };

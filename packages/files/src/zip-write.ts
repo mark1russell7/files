@@ -71,7 +71,7 @@ function externalOf(entry: ZipChunksEntry): number {
   return (((UNIX_TYPES[kind] | mode) << 16) | (kind === "directory" ? DOS_FOLDER : 0)) >>> 0;
 }
 
-/** This function gives the bytes of a name. It throws for a name that a reader would not give back. */
+/** This function gives the bytes of a name. It throws for a name that a reader does not give back. */
 function nameBytes(name: string): Uint8Array {
   const shown = JSON.stringify(name.length > 80 ? `${name.slice(0, 80)}…` : name);
   if (name.includes("\\")) throw new RangeError(`The name ${shown} of an entry has a "\\". Use "/" between the names of the folders.`);
@@ -168,7 +168,7 @@ class Directory {
  * An archive with 65,535 entries or more, or with 4 GiB or more, has ZIP64 records. For a large archive, use `writeZipChunks`.
  *
  * @throws RangeError for a time before 1970 or after 2107, and for a method other than 0 or 8. It is also the error of a second entry of
- * one name, and of a name with a `\`, with half of a surrogate pair or with more than 65,535 bytes. The function also throws for
+ * one name. A name with a `\`, with half of a surrogate pair or with more than 65,535 bytes gives this error too. The function also throws for
  * a mode that is not permission bits and for the kind `other`. A folder with bytes, or with no `/` at the end of its name,
  * is an error too.
  */

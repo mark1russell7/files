@@ -13,8 +13,8 @@
  *
  * With the option `slash`, the wildcards also match a `/`, and `**` has the same meaning as `*`.
  *
- * These forms have no special meaning, and the functions read each of them as plain text: a `!` before a pattern, `@(a|b)` and the other
- * extended globs, and the range `{1..3}`. A class such as `[[:alpha:]]` is the set of its characters. The group `{a}` has one alternative.
+ * These forms have no special meaning: a `!` before a pattern, the range `{1..3}`, and `@(a|b)` with the other extended globs. The
+ * functions read each of them as plain text. The class `[[:alpha:]]` is the set of its characters. The group `{a}` has one alternative.
  *
  * A pattern uses `/`. The functions read a `\` as `/`, and they remove a leading `./`.
  */

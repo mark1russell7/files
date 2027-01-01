@@ -6,6 +6,8 @@ Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file
 npm install @mark1russell7/files
 ```
 
+The functions have one rule for a fault. Input of others, for example an archive or a path in a text form, gives an error as a value. A wrong argument of the caller, for example a limit of `NaN`, throws a `RangeError`. An error of the disk comes to the caller with no change.
+
 ## Paths
 
 ```ts
@@ -20,6 +22,7 @@ pathInside("/work", "/work/src/a.ts");  // "src/a.ts": the path below the folder
 pathInside("/work", "/work");           // "": the folder itself
 pathInside("/work", "/other/a.ts");     // undefined: the path is not inside the folder
 samePath("C:\\Git\\", "c:\\git", "win32"); // true: on Windows, the case and an end separator are not significant
+isInside("/Users/A", "/users/a/x", "darwin"); // true: on macOS, the case is not significant
 toPosix("a\\b", "\\");                  // "a/b"
 findUp("package.json", process.cwd());  // the nearest file of the name, or null
 ```
@@ -35,7 +38,9 @@ nameKey("DB. ");                        // "db": the name that Windows opens
 pathKeys("Products\\Ideas./I1");        // ["products", "ideas", "i1"]
 ```
 
-`pathKey` removes the separators at the end, and the long-path prefix of Windows. Two normal absolute paths that are the same for `samePath` have one key. The function does not resolve `.`, `..` or a double separator, so use `resolve` first.
+`pathKey` removes the separators at the end, and the long-path prefix of Windows. Two paths are the same for `samePath` when their keys are equal after `resolve`. The key function itself does not resolve `.`, `..` or a double separator, so use `resolve` first. On Linux and macOS, a `\` is a part of a name, and the key keeps it.
+
+`isInside` and `pathInside` resolve `.` and `..`, but they read no disk. A link in the folder can go to a place outside. For a path from a user, first take the `realpath` of the folder. Then take the `realpath` of the parent folder of the path.
 
 A guard that refuses a name compares `nameKey` on each platform. The segments `.` and `..` give an empty key. The function does not know the short names and the streams of Windows.
 
@@ -53,7 +58,11 @@ else console.error(result.error.kind, result.error.message);
 
 - The reader copies a stored entry (method 0) and inflates a deflated entry (method 8). It checks the CRC-32 and the size of each entry.
 - The reader does not throw on bad input. It gives an error with a kind, for example `truncated`, `crc` or `limit`.
-- Limits stop a zip bomb: the size of one entry, the size of the archive and the count of entries. The defaults are 256 MiB, 1 GiB and 65,535.
+- Limits stop a zip bomb: the size of one entry, the size of the archive and the count of entries. The defaults are 256 MiB, 1 GiB and 65,535, in `DEFAULT_ARCHIVE_LIMITS`.
+- The list `ARCHIVE_ERROR_KINDS` has each kind of an error, for a check that each kind has its message.
+- ZIP programs do not agree on each archive. The reader refuses an archive that two programs read in two ways. Examples are two entries with one name, and two entries that share bytes. Another example is a local record with a name that is not the central one.
+- The reader also refuses bytes before the first entry and after the directory, for example of a program that extracts itself. The error tells their count.
+- A `\` in a name stays in the name. Windows reads it as a separator, and `findEscapes` does too.
 - The reader reads ZIP64 records. It refuses ZIP64 records that are missing or that do not agree with the other records.
 - The reader refuses archives on more than one disk, encrypted entries and the other methods.
 - Each entry has a `kind` (`file`, `directory`, `symlink` or `other`) and a `mode`: the permission bits, or `null`. The bytes of a symbolic link are its target, which is also in `linkTarget`.
@@ -78,6 +87,7 @@ else {
     for await (const chunk of stream.chunks) handle(chunk);
   } catch (error) {
     if (error instanceof ArchiveStreamError) console.error(error.error.kind);
+    else throw error; // an error of `handle`
   }
 }
 ```
@@ -86,7 +96,9 @@ else {
 - The stream inflates one part at a time. It checks the size and the CRC-32 incrementally. A failed check throws an `ArchiveStreamError` from the loop.
 - The loop gets the bytes before the checks end. Use the data only after the loop ends without an error.
 - A `break` stops the inflater and releases it. Each loop over `chunks` starts a new stream.
-- The limit of the entry stops a zip bomb. The default limits are 2 GiB and 65,535 entries.
+- The limit of the entry stops a zip bomb. The default limits are 2 GiB and 65,535 entries, in `DEFAULT_ZIP_STREAM_LIMITS`.
+- The second argument can also be an entry of `listZipEntries`. The function then does not look for the name again.
+- An `ArchiveError` and an `ArchiveStreamError` have the error of zlib as their `cause`, when zlib gave one.
 
 An archive that is too large for memory can stay in its file. `zipFileSource` gives the source of an open file. `listZipEntriesFrom` and `streamZipEntryFrom` read only the parts that they need.
 
@@ -121,7 +133,8 @@ const again = readZipEntries(bytes);
 ```
 
 - The writer gives the same bytes for the same entries with the same version of zlib.
-- The writer writes the time in an extended timestamp field, thus the reader gives it to the second.
+- The writer writes the time in an extended timestamp field, thus the reader gives it to the second. That field ends in January 2038. A later time is in the DOS field only, to two seconds and to the year 2107.
+- The writer throws a `RangeError` for an entry that the reader refuses. Examples are a second entry of one name, a `\` in a name, half of a surrogate pair and a name of more than 65,535 bytes.
 - The writer adds ZIP64 records when the archive needs them: 65,535 entries or more, or 4 GiB or more. With `{ zip64: "always" }`, it adds them to each archive.
 - The reader has a limit of 65,535 entries by default. Set the limit `entries` to read an archive with more.
 
@@ -153,13 +166,17 @@ await writeFileAtomic("backup.zip", writeZipChunks(entries()));
 import { createReadStream } from "node:fs";
 import { listTarEntries } from "@mark1russell7/files/archive";
 
-const result = await listTarEntries(createReadStream("release.tgz"), { entries: 10_000, totalBytes: 50_000_000 });
+const signal = AbortSignal.timeout(30_000);
+const result = await listTarEntries(createReadStream("release.tgz"), { entries: 10_000, totalBytes: 50_000_000, signal });
 if (result.ok) for (const entry of result.entries) console.log(entry.kind, entry.name, entry.size, entry.linkTarget);
 else console.error(result.error.kind, result.error.message);
 ```
 
 - The function reads ustar headers, PAX headers and the long names of GNU tar. The gzip magic selects the inflater.
-- It skips the bodies, so memory does not hold the archive. A limit stops the list before the body of the entry.
+- It skips the bodies, so memory does not hold the archive. A limit stops the list before the body of the entry. `DEFAULT_TAR_LIMITS` has the defaults, and `TAR_ERROR_KINDS` has each kind of an error.
+- It gives a sparse file with the name and the size that GNU tar and Python extract. Its header has other ones.
+- It refuses a name that is not UTF-8, and a PAX header with more than 16,384 records.
+- An abort of `signal` stops the list and closes the source. The promise rejects with the reason of the signal.
 - It does not throw on bad input. It gives an error with a kind, for example `truncated`, `bad-record` or `limit`. Only an error of the source rejects the promise.
 - It gives an entry with the kind `other` for each type that it does not know, and for the label of a volume. Some tar programs extract such an entry as a file.
 - The limit of the entries also limits the headers that are not entries, for example headers with no body.
@@ -203,9 +220,11 @@ if (escapes.length > 0) throw new Error("The archive writes out of its folder.")
 | `{a,b}`, `{a,{b,c}}` | One of the alternatives |
 | `[abc]`, `[a-z]`, `[!abc]` | One character of the set, or not of the set. A negated set does not match `/`. |
 
-The functions remove a leading `./` and read `\` as `/`. An unclosed `{` or `[` is a literal character.
+The functions remove a leading `./` and read `\` as `/`. An unclosed `{` or `[` is a literal character. A `*` that is a full segment needs one character, so `a/*` does not match `a/`. A character outside the basic plane, for example an emoji, is one character. A range in the wrong order, `[z-a]`, has only its first character.
 
-A group has the meaning of its alternatives, also with a `/` or a `**` in one: `{src/,}**/*.ts` is `src/**/*.ts` or `**/*.ts`. Two groups can multiply the count of the patterns. A glob that gives more than 4,096 patterns, or patterns with more than 4,096 wildcards, throws a `RangeError`.
+These forms have no special meaning here: `!a`, `@(a|b)`, `{1..3}`, `[[:alpha:]]` and the empty segment of `a//b`.
+
+A group has the meaning of its alternatives, also with a `/` or a `**` in one: `{src/,}**/*.ts` is `src/**/*.ts` or `**/*.ts`. Two groups can multiply the count of the patterns. A glob that gives more than 4,096 patterns, or patterns with more than 4,096 wildcards, throws a `RangeError`. More than 100 groups in groups also throw it.
 
 The time of a match grows with the length of the path, and not with a power of it. Thus a pattern with many wildcards cannot stop a server.
 
@@ -232,6 +251,8 @@ isGlob("README.md");                                     // false
 - `isIgnored` tells if the rules ignore the path itself. The last rule that matches decides. A walk that stops at an ignored folder needs only this function.
 - `isIgnoredPath` also examines the folders above the path, as `git check-ignore --no-index` does. A path in an ignored folder is ignored, also after a rule with `!`.
 
+`compileIgnore(text, base, { ignoreCase: true })` gives the rules of a repository with `core.ignoreCase`, the default of git on Windows and macOS. As in git, only the letters A to Z have no case then.
+
 The rules compare the bytes of a name in UTF-8, as git does: a `?` matches one byte, so `??` matches `é`. One carriage return at the end of a line is a part of the line end. Each other one is a character of the rule.
 
 Put the rules of a folder after the rules of the folders above it. A test compares the result with `git check-ignore` on generated rules and paths. The entry `@mark1russell7/files/ignore` imports no `node:` module, so a browser can load it.
@@ -248,7 +269,7 @@ isIgnoredPath("dist/keep.log", false, rules);            // true
 
 `lsMode` and `statMode` give an octal file mode in the forms of `ls -l` and `stat -c %a`. The functions do not access the file system.
 
-A mode is 3 or 4 octal digits, for example `644` or `4755`. The first of 4 digits holds the special bits.
+A mode is 1 to 4 octal digits, for example `644` or `4755`. The first of 4 digits holds the special bits. `FILE_MODE_FORM` is the expression of this form, for a schema. A mode is also a number, for example the `mode` of `fs.Stats` or of an entry of an archive.
 
 ```ts
 import { isFileMode, lsMode, statMode } from "@mark1russell7/files/mode";
@@ -258,13 +279,14 @@ lsMode("4755");   // "-rwsr-xr-x": set-user-ID with the x bit
 lsMode("2640");   // "-rw-r-S---": set-group-ID without the x bit
 lsMode("1777");   // "-rwxrwxrwt": the sticky bit
 statMode("0644"); // "644"
+statMode(0o100644); // "644": the number of fs.Stats, without the bits of the kind
 isFileMode("648"); // false
 ```
 
 - The set-user-ID and set-group-ID bits give `s` in the place of `x`. The sticky bit gives `t`.
 - An upper case `S` or `T` tells that the `x` bit is not set.
 - `lsMode` gives the form of a regular file, with `-` at the start.
-- `lsMode` and `statMode` throw a `RangeError` for a text that is not a mode. Use `isFileMode` to examine the text first.
+- `lsMode` and `statMode` throw a `RangeError` for a text or a number that is not a mode. Use `isFileMode` to examine the text first.
 
 The entry `@mark1russell7/files/mode` imports no module. A browser can load it. The root entry also exports these functions.
 
@@ -276,7 +298,7 @@ The entry `@mark1russell7/files/text-cache` has `FileTextCache`. A server that r
 import { FileTextCache, filesMark } from "@mark1russell7/files/text-cache";
 
 const cache = new FileTextCache(50_000_000);
-cache.read("data/a.json").text;    // one stat and one read
+cache.read("data/a.json").text;    // two stats and one read
 cache.read("data/a.json").text;    // one stat: the text comes from memory
 cache.forget("data/a.json");       // the next read reads the file again
 cache.counts();                    // { hits: 1, reads: 1, entries: 0, … }
@@ -284,14 +306,14 @@ cache.counts();                    // { hits: 1, reads: 1, entries: 0, … }
 filesMark(["a.json", "b.json"]);   // the same text while no file changes
 ```
 
-- Each read examines the file with one `stat`. It compares the file id, the size, and the times of the last write and the last change.
+- Each read examines the file with one `stat`. A read from the disk has a second `stat` after it. The cache compares the device, the file id, the size, and the times of the last write and the last change.
 - Two writes in one tick of the clock can have the same stats, also with a temporary file and a rename. Thus the cache does not trust the stats of a new change.
 - A read in the first 50 ms after a change reads the file again the next time. On a file system with whole seconds, this time is 2.1 seconds.
 - `filesMark` has the same rule. While a file has such a new change, each mark is different.
 - A network drive can have a clock that differs from the clock of the computer. For a file on such a drive, call `forget` after a write, or from a watch.
-- A file that changes during its read does not go into memory.
-- The entry with the oldest read goes first when the text passes the limit. One character counts as one byte.
-- With no argument, the limit is 160 MiB, and one eighth of the heap limit at most.
+- When a file changes during its read, the cache reads it again, at most three times. A file that still changes does not go into memory. Its stats are then from before the read.
+- The entry with the oldest read goes first when the cache passes the limit. One character counts as one byte. Each file also counts its path and 250 bytes, so many small files have a limit too.
+- With no argument, the limit is 160 MiB (`DEFAULT_CACHE_BYTES`), and one eighth of the heap limit at most.
 - `fit` sets the limit from the size of the files. `cacheBytesFor` gives that number: three times the data, inside the same bounds.
 - `read` throws the error of `node:fs`, for example for a missing file. The functions block, as `readFileSync` does.
 
@@ -302,7 +324,7 @@ The class writes no telemetry. Give the numbers of `counts` to your own metrics.
 The entry `@mark1russell7/files/atomic` replaces a file in one step. A reader sees the old file or the whole new file. It does not see a part.
 
 ```ts
-import { renameWithRetry, retryWhileLocked, writeFileAtomic, writeFileAtomicSync } from "@mark1russell7/files/atomic";
+import { removeStaleTemps, renameWithRetry, retryWhileLocked, writeFileAtomic, writeFileAtomicSync } from "@mark1russell7/files/atomic";
 
 await writeFileAtomic("state.json", text);                  // a temporary file, a flush, then a rename
 await writeFileAtomic("key.pem", secret, { mode: 0o600 });  // no other user can read the temporary file
@@ -310,17 +332,24 @@ await writeFileAtomic("copy.bin", chunks);                  // an async iterable
 writeFileAtomicSync("state.json", text, { fsync: false });  // no flush: faster, but a power loss can lose the write
 await renameWithRetry("next.log", "old.log");               // the rename alone, with the same retry
 await retryWhileLocked(() => unlink("old.log"));            // another operation, with the same retry
+await removeStaleTemps("data", { olderThanMs: 3_600_000 }); // the temporary files that stopped processes left
 ```
 
+`renameWithRetrySync`, `retryWhileLockedSync` and `removeStaleTempsSync` are the sync forms, for code that cannot wait.
+
 - The temporary file is in the folder of the target, so the rename stays in one file system. The folder must exist.
-- On Windows, an operation gives `EPERM`, `EACCES` or `EBUSY` while another program has the file open. The functions try again for 2 seconds.
+- On Windows, an operation gives `EPERM`, `EACCES` or `EBUSY` while another program has the file open. The functions try again for 2 seconds (`WINDOWS_RENAME_RETRY_MS`).
 - The retry is for each step of a write that such a lock can stop. These steps are the look at the old file, the new temporary file, the rename and the removal. The steps share the 2 seconds.
 - `renameRetryMs` sets this time, and `retryMs` sets it for `retryWhileLocked`. The default is 0 on the other platforms.
 - After a failure, for example a full disk, the function removes the temporary file and throws the error. The target keeps its old bytes.
 - One failure comes after the rename: the flush of the folder on Linux and macOS. The function throws its error, and the target has the new bytes.
 - A process that stops in the middle leaves the target whole. Its temporary file `.<name>.<16 hex digits>.tmp` stays in the folder.
-- The new file gets the permissions of the old file, or `mode`. It does not get the owner of the old file.
+- `removeStaleTemps` removes such files and gives their paths. `isAtomicTempName` tells if a name has this form. Give a time that is longer than your longest write, so that the file of a write that runs stays.
+- The new file gets the permissions of the old file, or `mode`. It does not get the owner of the old file. With another owner or group, it loses the setuid and the setgid bit.
 - A symbolic link stays a link, and its target gets the new bytes. A link with no target becomes the new file.
+- Another hard link to the old file keeps the old bytes, because the write makes a new file.
+- A FIFO, a socket or a device at the path stays, and the function throws `ENOTSUP`. A path with a separator at its end throws `EISDIR`.
+- The async functions take a `signal`. An abort before the rename stops the write and removes the temporary file. The error is the reason of the signal.
 - Two writers of one file do not mix. The file gets the data of the last rename.
 - The sync form blocks the thread, also during the retry.
 
@@ -348,13 +377,14 @@ isUnderBase("/any/path", "/");                 // true
 - `withEndSlash` gives exactly one slash at the end. The empty text becomes `/`.
 - `joinUrlPath` puts exactly one slash between two parts. It keeps one slash at the start of the first part and at the end of the last part.
 - `joinUrlPath` ignores each empty part, and it keeps the slashes inside a part.
-- `joinUrlPath` makes one slash of a run at the start. Thus the result is not a reference to a different host, as `//host/path` is.
+- `joinUrlPath` makes one slash of a run at the start. Before the first name, a `\`, a space and a control character get a percent escape. Thus the result is not a reference to a different host, as `//host/path` and `/\host/path` are.
+- The first part can have a scheme, for example `javascript:`. Start it with a slash when a user gives a part.
 - `isUnderBase` is true for the base and for each path under it at a slash. It ignores the slashes at the end of the base.
 - The empty base and a base of slashes only are the root. Each path is under the root.
 
 The functions read the characters in a loop, with no regular expression. A long run of slashes costs time that grows linearly with its length.
 
-The functions do not read a query, a fragment, a percent escape or the segments `.` and `..`. `isUnderBase` compares the characters exactly, so `/Docs` is not under `/docs`. It examines a path, not a URL: `//host/docs` is not under `/docs`, but each text is under the root `/`.
+The functions do not read a query, a fragment, a percent escape or the segments `.` and `..`. `isUnderBase` compares the characters exactly, so `/Docs` is not under `/docs`. It examines a path, not a URL: `//host/docs` is not under `/docs`, but each text is under the root `/`. `/docs/../admin` is under `/docs`, so give it `new URL(path, origin).pathname` for a path from a user.
 
 A test reads the module graph of each entry for a browser: `./url-path`, `./glob`, `./ignore`, `./mode`, `./path` and `./structure`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports the functions of the first four. It does not export the names of `./path` and `./structure`.
 
@@ -397,7 +427,7 @@ The entry `@mark1russell7/files/structure` gives the type as data: the domain, t
 
 ## File walks
 
-`findFiles` gives the sorted absolute paths of the files that match the include patterns and no ignore pattern. By default, it does not enter `node_modules` or `.git`. It does not follow the links that it finds.
+`findFiles` gives the sorted absolute paths of the files that match the include patterns and no ignore pattern. By default, it does not enter `node_modules` or `.git` (`SKIPPED_FOLDERS`). It does not follow the links that it finds.
 
 ```ts
 import { findFiles } from "@mark1russell7/files";
@@ -411,6 +441,8 @@ const files = findFiles({
 
 The patterns have these rules:
 
+- The form of the path does not change the result: `./src//a/../*.ts` is `src/*.ts`. A `..` after a wildcard throws a `RangeError`.
+- The pattern `x/*` in `ignore` leaves out the contents of `x`, and not `x` itself. `x/**`, `x/` and `x` also leave out the folder.
 - A file that a pattern names is always in the result. The ignore patterns do not apply to it.
 - A name can have a bracket or a brace, for example `app/[slug]/page.tsx`. The walk gives that file, and also each file that the pattern matches.
 - In a pattern with a wildcard, write `[[]` for the character `[` and `[{]` for `{`. For example, `app/[[]slug]/*.tsx` matches `app/[slug]/page.tsx`.
@@ -439,7 +471,7 @@ import { findFiles } from "@mark1russell7/files";
 findFiles({ root: "/work", include: ["**/*.ts"], skipFolder: (path) => existsSync(join(path, ".git")) });
 ```
 
-`findFilesAsync` and `findEntriesAsync` give the same results with `node:fs/promises`. Use them in a server: the walk does not block the event loop.
+`findFilesAsync` and `findEntriesAsync` give the same results with `node:fs/promises`. Use them in a server: the walk does not block the event loop. They read up to 16 folders at one time. The option `signal` stops them, and it also stops `walk`.
 
 ```ts
 import { findEntriesAsync } from "@mark1russell7/files";
@@ -457,6 +489,8 @@ const all = findFiles({ root: "/work", include: ["**/*"], skip: [], onLeftOut: (
 leftOut; // [{ path: "/work/current", reason: "link", kind: "symlink" }, { path: "/work/key", reason: "unreadable", kind: "directory", code: "EACCES" }]
 ```
 
+The list `LEFT_OUT_REASONS` has each reason:
+
 | Reason | The path |
 | --- | --- |
 | `skipped` | A folder whose name is in `skip`, or for which `skipFolder` gives `true` |
@@ -472,7 +506,7 @@ leftOut; // [{ path: "/work/current", reason: "link", kind: "symlink" }, { path:
 - With `onLeftOut`, a folder that is not readable does not end the walk. Without it, the walk throws the error, because nothing else tells the gap.
 - A folder that goes away during the walk has no entries, with the option and without it.
 
-`walk` gives an entry for each name and for each file and folder below it. It gives a folder before its contents and the contents in the order of their names. It does not follow a link. It has the option `onLeftOut` too.
+`walk` gives an entry for each name and for each file and folder below it. It gives a folder before its contents and the contents in the order of their names. The form of a name does not matter: `./src` and `src/` are `src`. It does not follow a link. It has the option `onLeftOut` too.
 
 ```ts
 import { walk } from "@mark1russell7/files";
