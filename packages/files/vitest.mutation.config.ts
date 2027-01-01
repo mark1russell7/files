@@ -6,5 +6,6 @@ export default defineConfig({
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
     // The clock of the lane (`timeoutMS` and `dryRunTimeoutMinutes`) stops a mutant. The added code of Stryker makes each test slower.
     testTimeout: 120_000,
+    hookTimeout: 120_000,
   },
 });
