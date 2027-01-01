@@ -99,7 +99,10 @@ function relativePattern(root: string, pattern: string): string {
   const normalized = isAbsolute(full) ? withoutRoot(root, full) : full;
   const base = globBase(normalized);
   const rest = normalized.slice(base.length);
-  if (!isGlob(rest)) return isAbsolute(normalized) ? toPosix(relative(root, normalized)) : normalized;
+  if (!isGlob(rest)) {
+    const name = isAbsolute(normalized) ? toPosix(relative(root, normalized)) : normalized;
+    return name === "" ? "" : posix.normalize(name);
+  }
   if (/(?:^|[/{,])\.\.(?:[/},]|$)/.test(rest)) throw new RangeError(`The pattern ${JSON.stringify(pattern)} has a ".." after a glob character. Write the path of the folder.`);
   const start = isAbsolute(normalized) ? toPosix(relative(root, base)) : posix.normalize(base).replace(/\/$/, "");
   const names = rest.split("/").filter((name) => name !== "" && name !== ".");
@@ -288,8 +291,11 @@ class Findings {
   }
 }
 
-/** This step adds the entry that a pattern names. An `optional` name is also a glob, so its absence is not a gap. */
-function* findNamed(path: string, optional: boolean, filesOnly: boolean, findings: Findings): Steps<void> {
+/**
+ * This step adds the entry that a pattern names. An `optional` name is also a glob, so its absence is not a gap. With `folder`, the name
+ * has a `/` at its end, so a file is not its entry.
+ */
+function* findNamed(path: string, { optional, folder }: { readonly optional: boolean; readonly folder: boolean }, filesOnly: boolean, findings: Findings): Steps<void> {
   let own: Stats | undefined;
   let target: Stats | undefined;
   try {
@@ -299,7 +305,8 @@ function* findNamed(path: string, optional: boolean, filesOnly: boolean, finding
     if (!optional) findings.refused(path, own ? kindOf(own) : null, error);
     return;
   }
-  if (own && (!filesOnly || target?.isFile())) findings.add(path, filesOnly ? "file" : kindOf(own));
+  const fits = folder ? !filesOnly && own?.isDirectory() === true : !filesOnly || target?.isFile() === true;
+  if (own && fits) findings.add(path, filesOnly ? "file" : kindOf(own));
   else if (optional) return;
   else if (own) findings.leave(path, target ? "kind" : "link", kindOf(own));
   else findings.leave(path, "missing", null);
@@ -317,7 +324,7 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
     const normalized = relativePattern(root, pattern);
     const wild = isGlob(normalized);
     // The name of a file can have a bracket or a brace. A "*" or a "?" is always a wildcard.
-    if (!/[*?]/.test(normalized)) yield* findNamed(resolve(root, normalized), wild, filesOnly, findings);
+    if (!/[*?]/.test(normalized)) yield* findNamed(resolve(root, normalized), { optional: wild, folder: normalized.endsWith("/") }, filesOnly, findings);
   }
   const visits = visitsOf(root, options.include, glob);
   const folders = folderReader(visits);

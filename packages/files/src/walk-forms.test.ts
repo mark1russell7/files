@@ -41,6 +41,10 @@ describe("a pattern of a walk", () => {
     expect(files({ include: ["src/**/*.ts"], ignore: ["src//lib/../gen/*"] })).toEqual(["src/a.ts", "src/lib/b.ts", "src/lib/deep/c.ts"]);
   });
 
+  it.each(["src//gen", "src/./gen", "src/lib/../gen", "./src/gen//"])("can have no glob character in ignore: %s", (pattern) => {
+    expect(files({ include: ["src/**/*.ts"], ignore: [pattern] })).toEqual(["src/a.ts", "src/lib/b.ts", "src/lib/deep/c.ts"]);
+  });
+
   it.each(["*/../a.ts", "src/{lib,..}/*.ts", "src/*/.."])("is an error for a .. after a glob character: %s", async (pattern) => {
     expect(() => files({ include: [pattern] })).toThrow(RangeError);
     expect(() => files({ include: ["**"], ignore: [pattern] })).toThrow(RangeError);
@@ -50,6 +54,8 @@ describe("a pattern of a walk", () => {
   it("with a / at its end gives folders and no files", () => {
     expect(entries({ include: ["src/*/"] })).toEqual(["src/gen", "src/lib"]);
     expect(files({ include: ["src/*/"] })).toEqual([]);
+    expect(entries({ include: ["src/lib/", "src/a.ts/"] })).toEqual(["src/lib"]);
+    expect(files({ include: ["src/a.ts/"] })).toEqual([]);
   });
 });
 

@@ -4,8 +4,8 @@
 
 A review of the full package: safe answers for rare inputs, one rule for each path of a system, a faster walk and a signal for the long operations. This version has breaking changes.
 
-- `readZipEntries`, `listZipEntries` and the streams see archives that two programs read in two ways. The time of `listTarEntries` grows with the size of the archive, and it does not copy the same bytes again and again.
-- `findFilesAsync` and `findEntriesAsync` read some folders at the same time. A walk of 10,368 files took 39 ms, where it took 141 ms.
+- `readZipEntries`, `listZipEntries` and the streams see archives that two programs read in two ways. `listTarEntries` refuses a PAX header with more than 16,384 records (`limit`). Before, a small archive with many records could hold the main thread for about two minutes.
+- `findFilesAsync` and `findEntriesAsync` read at most 16 folders at the same time. Before, they read one folder after the other.
 - `listTarEntries`, `writeFileAtomic`, `renameWithRetry`, `retryWhileLocked`, `removeStaleTemps`, `findFilesAsync`, `findEntriesAsync` and `walk` have the option `signal`.
 - `isAtomicTempName`, `removeStaleTemps` and `removeStaleTempsSync` of the entry `./atomic` find and remove the temporary files of a process that stopped.
 - `compileIgnore` has the option `ignoreCase`, for a repository with `core.ignoreCase`.
@@ -20,6 +20,7 @@ A review of the full package: safe answers for rare inputs, one rule for each pa
 - The segment `*` of a glob matches a name with one character or more, and not an empty name.
 - The ignore pattern `a/*` of a walk leaves out the contents of `a`, and not the folder `a`.
 - A pattern of a walk with a `..` after a glob character gives a `RangeError`. Write the path of the folder. A glob with more than 100 levels of groups also gives this error.
+- An include pattern of a walk with a `/` at its end gives only a folder: `src/a.ts/` does not give the file `src/a.ts`.
 - An ignore pattern of a walk also matches the dot entries when `dot` is `false`.
 - The names from `walk` have no `.` and no empty segment: the name `./src` gives `src/a.ts`, where it gave `./src/a.ts`.
 - `listTarEntries` gives a sparse file with the name and the size that GNU tar extracts. It gives `bad-record` for more headers that tar programs read in different ways.
