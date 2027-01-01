@@ -37,9 +37,10 @@ describe("an ignore pattern that names a folder", () => {
 
   it.each(["a/gen/", "**/gen/", "a/gen/*"])("leaves out the folder, and not a file with the same name: %s", async (ignore) => {
     writeFileSync(join(root, "b/gen"), "");
-    const files = ["a/x.ts", "b/gen", "b/z.ts"];
-    expect(names(findFiles({ root, include: ["**"], ignore: [ignore] }))).toEqual(files);
-    expect(names(await findFilesAsync({ root, include: ["**"], ignore: [ignore] }))).toEqual(files);
+    // The entries also have the folders, so they tell if the walk left out the folder itself
+    const expected = ["a", "a/x.ts", "b", "b/gen", "b/z.ts"];
+    expect(names(findEntries({ root, include: ["**"], ignore: [ignore] }).map((entry) => entry.path))).toEqual(expected);
+    expect(names((await findEntriesAsync({ root, include: ["**"], ignore: [ignore] })).map((entry) => entry.path))).toEqual(expected);
   });
 
   it("leaves out the folder that the include pattern names", () => {
