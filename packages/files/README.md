@@ -132,15 +132,16 @@ import { createReadStream } from "node:fs";
 import { writeZipChunks } from "@mark1russell7/files/archive";
 import { writeFileAtomic } from "@mark1russell7/files/atomic";
 
-await writeFileAtomic("backup.zip", writeZipChunks([
-  { name: "data.db", bytes: createReadStream("data.db") },
-  { name: "notes.txt", bytes: new TextEncoder().encode("text") },
-]));
+async function* entries() {
+  for (const name of ["data.db", "notes.txt"]) yield { name, bytes: createReadStream(name) };
+}
+await writeFileAtomic("backup.zip", writeZipChunks(entries()));
 ```
 
-- The entries can be an async generator. Then it opens each file only when the writer gets to it.
-- The sizes and the CRC-32 of a stream are in a record after its data, because the writer does not know them before.
-- An error of a stream ends the loop with that error. `writeFileAtomic` then leaves no new file.
+- The entries can also be an array. A generator opens each file only when the writer gets to it, and an array of read streams opens all the files at once.
+- The bytes of an entry can also be a `Uint8Array`.
+- The sizes and the CRC-32 of a stream are in a ZIP64 descriptor after its data, because the writer does not know them before.
+- An error of a stream ends the loop with that error, also when a file does not open. The writer then stops the other streams. `writeFileAtomic` then leaves no new file.
 - `crc32` gives the CRC-32 of bytes.
 
 ## The list of a tar archive

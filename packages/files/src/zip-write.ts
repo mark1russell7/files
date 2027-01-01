@@ -6,6 +6,7 @@
 import { createDeflateRaw, deflateRawSync } from "node:zlib";
 import { Crc32, crc32 } from "./crc32.ts";
 import { centralHeader, dataDescriptor, DOS_FOLDER, endRecords, localHeader, MAX32, UNIX_TYPES, type ArchiveEntryKind, type DataFields, type EntryFields } from "./zip-records.ts";
+import { WaitingStreams } from "./waiting-streams.ts";
 import { throughTransform } from "./zip-transform.ts";
 
 /** The fields of an entry for the two writers, without its bytes. */
@@ -37,8 +38,9 @@ export interface ZipChunksEntry extends ZipWriteFields {
 /** The options of the writers. */
 export interface ZipWriteOptions {
   /**
-   * The value `auto` writes the ZIP64 records only when a size, an offset or the count of the entries needs them. The value `always`
-   * writes them in each case, for a test of a program that reads them. The default is `auto`.
+   * The value `auto` writes the ZIP64 records only when a size, an offset or the count of the entries needs them. A stream has no size
+   * before its end, so its local header and its descriptor always have the ZIP64 form. The value `always` writes the records in each
+   * case, for a test of a program that reads them. The default is `auto`.
    */
   readonly zip64?: "auto" | "always" | undefined;
 }
@@ -104,7 +106,7 @@ class Directory {
   }
 
   descriptor(data: DataFields): Uint8Array {
-    return this.put(dataDescriptor(data, this.#always));
+    return this.put(dataDescriptor(data));
   }
 
   add(entry: EntryFields, data: DataFields): void {
@@ -150,8 +152,9 @@ export function writeZipEntries(entries: readonly ZipWriteEntry[], options: ZipW
   return out;
 }
 
-/** This generator gives the chunks of a stream with bytes, and counts them in `crc`. */
-async function* counted(chunks: AsyncIterable<Uint8Array>, name: string, crc: Crc32): AsyncGenerator<Uint8Array, void, undefined> {
+/** This generator gives the chunks of a stream with bytes, and counts them in `crc`. At its start, the stream leaves `waiting`. */
+async function* counted(chunks: AsyncIterable<Uint8Array>, name: string, crc: Crc32, waiting: WaitingStreams): AsyncGenerator<Uint8Array, void, undefined> {
+  waiting.start(chunks);
   for await (const chunk of chunks) {
     // A read stream with an encoding gives texts, and a text has no CRC-32
     if (!((chunk as unknown) instanceof Uint8Array)) throw new TypeError(`The stream of the entry "${name}" gave a value that is not a Uint8Array.`);
@@ -161,35 +164,50 @@ async function* counted(chunks: AsyncIterable<Uint8Array>, name: string, crc: Cr
   }
 }
 
+/** This generator gives the chunks of `writeZipChunks`. At its end, it stops the streams in `waiting`. */
+async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<ZipChunksEntry>, options: ZipWriteOptions, waiting: WaitingStreams): AsyncGenerator<Uint8Array, void, undefined> {
+  const directory = new Directory(options);
+  try {
+    for await (const entry of entries) {
+      waiting.add(entry.bytes);
+      const fields = fieldsOf(entry, directory.offset);
+      if (entry.bytes instanceof Uint8Array) {
+        const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
+        yield directory.local(fields, sizes);
+        if (data.length > 0) yield directory.put(data);
+        directory.add(fields, sizes);
+        continue;
+      }
+      yield directory.local(fields);
+      const crc = new Crc32();
+      const start = directory.offset;
+      const source = counted(entry.bytes, entry.name, crc, waiting);
+      for await (const chunk of fields.method === 8 ? throughTransform(source, createDeflateRaw()) : source) yield directory.put(chunk);
+      const sizes = { crc: crc.value, compressedSize: directory.offset - start, size: crc.count };
+      yield directory.descriptor(sizes);
+      directory.add(fields, sizes);
+    }
+    yield* directory.finish();
+  } finally {
+    await waiting.release();
+  }
+}
+
 /**
- * This generator writes a ZIP archive of the entries, in their order, as chunks. The bytes of an entry can be a stream, so the writer
+ * This function writes a ZIP archive of the entries, in their order, as chunks. The bytes of an entry can be a stream, so the writer
  * holds one chunk in memory, not a whole entry. Give the result to `writeFileAtomic` for a file with the whole archive or no file.
  *
  * The entries can come from an async generator, which opens each file at the turn of its entry. An entry with a stream has its sizes
  * after its data, in a descriptor. Each program that reads the central directory reads such an entry. The fields, their checks and
  * the ZIP64 records are the same as in `writeZipEntries`.
  *
- * An error of a stream or of a check goes to the loop of the caller. A `break` from the loop stops the stream of the entry.
+ * An error of a stream or of a check goes to the loop of the caller, also when a read stream cannot open its file. At an error or a
+ * `break`, the function stops the stream of the entry and the other streams of an array of entries. It stops no stream when the loop
+ * does not start, so use a generator for entries that open files.
  */
-export async function* writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<ZipChunksEntry>, options: ZipWriteOptions = {}): AsyncGenerator<Uint8Array, void, undefined> {
-  const directory = new Directory(options);
-  for await (const entry of entries) {
-    const fields = fieldsOf(entry, directory.offset);
-    if (entry.bytes instanceof Uint8Array) {
-      const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
-      yield directory.local(fields, sizes);
-      if (data.length > 0) yield directory.put(data);
-      directory.add(fields, sizes);
-      continue;
-    }
-    yield directory.local(fields);
-    const crc = new Crc32();
-    const start = directory.offset;
-    const source = counted(entry.bytes, entry.name, crc);
-    for await (const chunk of fields.method === 8 ? throughTransform(source, createDeflateRaw()) : source) yield directory.put(chunk);
-    const sizes = { crc: crc.value, compressedSize: directory.offset - start, size: crc.count };
-    yield directory.descriptor(sizes);
-    directory.add(fields, sizes);
-  }
-  yield* directory.finish();
+export function writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<ZipChunksEntry>, options: ZipWriteOptions = {}): AsyncGenerator<Uint8Array, void, undefined> {
+  const waiting = new WaitingStreams();
+  // The streams of an array are open before their turn, so each one can fail while the writer reads another one
+  if (Array.isArray(entries)) for (const entry of entries as readonly ZipChunksEntry[]) waiting.add(entry.bytes);
+  return archiveChunks(entries, options, waiting);
 }

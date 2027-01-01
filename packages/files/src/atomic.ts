@@ -26,6 +26,7 @@ import { chmod, open, realpath, rename, stat, unlink, type FileHandle } from "no
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { perform, runAsync, runSync } from "./steps.ts";
+import { keepEarlyError } from "./waiting-streams.ts";
 
 /** The options of `retryWhileLocked()` and `retryWhileLockedSync()`. */
 export interface LockRetryOptions {
@@ -368,6 +369,8 @@ function doSync(op: FileOp): unknown {
  * The name of the temporary file is `.<name>.<16 hex digits>.tmp`, unless `options.tempName` gives a name.
  */
 export function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions = {}): Promise<void> {
+  // The write starts after some other steps, and a read stream can fail to open its file before that
+  if (typeof data !== "string") keepEarlyError(data);
   return runAsync(writeSteps(path, data, options), doAsync);
 }
 

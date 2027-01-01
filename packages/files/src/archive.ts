@@ -339,8 +339,14 @@ interface CentralRecord {
   readonly modified: Date | null;
 }
 
-/** The largest central directory that the reader takes from a source, because it keeps the directory in memory. */
+/** The largest central directory that the reader takes from a source with the default limit of entries: 256 MiB. */
 const DIRECTORY_LIMIT = 256 * 1024 * 1024;
+
+/**
+ * This function gives the largest central directory for a limit of `entries`, because the reader copies the directory of a source into
+ * memory. A higher limit of entries gives 4 KiB more for each entry. An archive in memory needs no such limit.
+ */
+const directoryLimitOf = (entries: number): number => Math.max(DIRECTORY_LIMIT, entries * 4096);
 
 /** The place of the central directory from the end records. */
 interface DirectoryPlace {
@@ -369,8 +375,8 @@ function* wideEnd(end: number): Steps<DirectoryPlace | Failure | null> {
   return { count, size: wideAt(record, 40), offset: wideAt(record, 48), end: at };
 }
 
-/** These steps read and check the end records and the central directory of an archive of `size` bytes. */
-function* readDirectory(size: number, countLimit: number): Steps<Directory | Failure> {
+/** These steps read and check the end records and the central directory of an archive of `size` bytes. The limits are for the count of the entries and for the bytes of the directory. */
+function* readDirectory(size: number, countLimit: number, byteLimit = Infinity): Steps<Directory | Failure> {
   if (size < END_SIZE) return fail("not-zip", "The bytes are shorter than the end record of a ZIP archive.");
   const tailAt = Math.max(0, size - END_SIZE - MAX16);
   const tail = yield* viewAt(tailAt, size - tailAt);
@@ -397,7 +403,7 @@ function* readDirectory(size: number, countLimit: number): Steps<Directory | Fai
   if (place.offset + place.size > place.end) return fail("truncated", "The central directory goes past the end record.");
   // Some programs find the directory from its end, and others from its start. The two must find the same records
   if (place.offset + place.size < place.end) return fail("bad-record", "Other bytes are between the central directory and the end record.");
-  if (place.size > DIRECTORY_LIMIT) return fail("limit", `The central directory has ${place.size} bytes, more than the limit of ${DIRECTORY_LIMIT}.`);
+  if (place.size > byteLimit) return fail("limit", `The central directory has ${place.size} bytes, more than the limit of ${byteLimit}.`);
   const view = yield* viewAt(place.offset, place.size);
   return checkRecords(view, place.count) ?? { ok: true, view, count: place.count };
 }
@@ -510,8 +516,8 @@ function entryInfo(record: CentralRecord): ZipEntryInfo {
 }
 
 /** These steps give the record of each entry of an archive of `size` bytes. */
-function* listSteps(size: number, limits: Pick<ArchiveOptions, "entries" | "folders">): Steps<ZipListResult> {
-  const directory = yield* readDirectory(size, limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries);
+function* listSteps(size: number, limits: Pick<ArchiveOptions, "entries" | "folders">, byteLimit?: number): Steps<ZipListResult> {
+  const directory = yield* readDirectory(size, limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries, byteLimit);
   if (!directory.ok) return directory;
   const entries: ZipEntryInfo[] = [];
   for (const step of centralRecords(directory)) {
@@ -536,13 +542,13 @@ export function listZipEntries(bytes: Uint8Array, limits: Pick<ArchiveOptions, "
 
 /**
  * This function gives the result of `listZipEntries` for an archive that is not in memory. It reads only the records at the end of the
- * archive. `zipFileSource` gives the source of a file handle.
+ * archive. `zipFileSource` gives the source of a file handle. The records can have 256 MiB, or 4 KiB for each entry of a higher limit.
  *
  * It gives a typed error for bad input, also for a source that ends before its size. Only an error of the source itself, for
  * example `EIO`, rejects the promise.
  */
 export function listZipEntriesFrom(source: ZipSource, limits: Pick<ArchiveOptions, "entries" | "folders"> = {}): Promise<ZipListResult> {
-  return fromSource(source, listSteps(source.size, limits));
+  return fromSource(source, listSteps(source.size, limits, directoryLimitOf(limits.entries ?? DEFAULT_ARCHIVE_LIMITS.entries)));
 }
 
 /** The limits of one stream. Each limit counts uncompressed bytes. */

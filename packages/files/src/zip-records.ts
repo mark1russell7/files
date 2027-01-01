@@ -111,13 +111,14 @@ function setShared(view: DataView, at: number, entry: EntryFields, data: DataFie
 }
 
 /**
- * This function gives the local header of an entry, with its name and its extra fields. With a descriptor, `data` is `undefined`, and
- * the fields of the sizes are zero. With `always`, the header has the ZIP64 field also for small sizes.
+ * This function gives the local header of an entry, with its name and its extra fields. With `always`, the header has the ZIP64 field
+ * also for small sizes. With a descriptor, `data` is `undefined`, and the sizes are zero. The header then has the ZIP64 field too.
+ * A program that reads from a pipe learns from it that the sizes of the descriptor have 64 bits.
  */
 export function localHeader(entry: EntryFields, data: DataFields | undefined, always: boolean): Uint8Array {
   const known = data ?? { crc: 0, compressedSize: 0, size: 0 };
   // A local header has the two sizes in its ZIP64 field, or none
-  const zip64 = always || known.size >= MAX32 || known.compressedSize >= MAX32;
+  const zip64 = always || data === undefined || known.size >= MAX32 || known.compressedSize >= MAX32;
   const extra = extraFields(entry.seconds, zip64 ? [known.size, known.compressedSize] : []);
   const { bytes, view } = record(LOCAL_SIZE + entry.name.length + extra.length);
   view.setUint32(0, LOCAL_SIGNATURE, true);
@@ -128,19 +129,13 @@ export function localHeader(entry: EntryFields, data: DataFields | undefined, al
   return bytes;
 }
 
-/** This function gives the descriptor of an entry, which comes after its data. Its sizes have 64 bits when one of them is too large. */
-export function dataDescriptor({ crc, compressedSize, size }: DataFields, always: boolean): Uint8Array {
-  const zip64 = always || size >= MAX32 || compressedSize >= MAX32;
-  const { bytes, view } = record(zip64 ? 24 : 16);
+/** This function gives the descriptor of an entry, which comes after its data. Its sizes have 64 bits, as the local header tells. */
+export function dataDescriptor({ crc, compressedSize, size }: DataFields): Uint8Array {
+  const { bytes, view } = record(24);
   view.setUint32(0, DESCRIPTOR_SIGNATURE, true);
   view.setUint32(4, crc, true);
-  if (zip64) {
-    setWide(view, 8, compressedSize);
-    setWide(view, 16, size);
-  } else {
-    view.setUint32(8, compressedSize, true);
-    view.setUint32(12, size, true);
-  }
+  setWide(view, 8, compressedSize);
+  setWide(view, 16, size);
   return bytes;
 }
 

@@ -161,7 +161,7 @@ describe("an archive of more than 4 GiB", () => {
     expect(central(9 * GIB, 8 * GIB, 7 * GIB)).toEqual({ own: [MAX, MAX, MAX], wide: [9 * GIB, 8 * GIB, 7 * GIB], needs: 45 });
   });
 
-  it("has the two sizes in the local header and 64 bits in the descriptor when one of them is too large", () => {
+  it("has the two sizes in the local header when one of them is too large, and 64 bits in each descriptor", () => {
     const MAX = 0xffffffff;
     const local = (size: number, compressedSize: number): DataView => viewOf(localHeader(fields("a", 0), { crc: 1, size, compressedSize }, false));
     expect([local(MAX - 1, MAX - 1).getUint32(22, true), local(MAX - 1, MAX - 1).getUint16(28, true)]).toEqual([MAX - 1, 0]);
@@ -169,10 +169,12 @@ describe("an archive of more than 4 GiB", () => {
       const view = local(size, compressedSize);
       expect([view.getUint32(18, true), view.getUint32(22, true), view.getUint16(28, true)]).toEqual([MAX, MAX, 20]);
       expect([view.getBigUint64(35, true), view.getBigUint64(43, true)]).toEqual([BigInt(size), BigInt(compressedSize)]);
-      const descriptor = viewOf(dataDescriptor({ crc: 1, size, compressedSize }, false));
+      const descriptor = viewOf(dataDescriptor({ crc: 1, size, compressedSize }));
       expect([descriptor.byteLength, descriptor.getBigUint64(8, true), descriptor.getBigUint64(16, true)]).toEqual([24, BigInt(compressedSize), BigInt(size)]);
     }
-    expect(dataDescriptor({ crc: 1, size: MAX - 1, compressedSize: MAX - 1 }, false)).toHaveLength(16);
+    // The header of a stream is written before its sizes are known, so it has the ZIP64 field for each size
+    expect(viewOf(localHeader(fields("a", 0), undefined, false)).getUint16(28, true)).toBe(20);
+    expect(dataDescriptor({ crc: 1, size: 1, compressedSize: 1 })).toHaveLength(24);
   });
 
   it("has the ZIP64 end record from the first value that needs it", () => {

@@ -9,6 +9,7 @@ ZIP archives can stay in their files, and the paths, the writes and the walks ha
 - The reader and the writer have ZIP64. `writeZipEntries` writes ZIP64 records for 65,535 entries or more and for 4 GiB or more, where it threw a `RangeError`. The option `zip64: "always"` writes them in each archive.
 - `pathInside` gives the path of a file below a folder with `/` separators, `""` for the folder itself, and `undefined` for a path outside.
 - `retryWhileLocked` and `retryWhileLockedSync` try an operation again while another program has the file open. `writeFileAtomic` does this for each step of a write, and not only for the rename.
+- `writeFileAtomic` gives the open error of a read stream to its caller. Before, such an error ended the process.
 - `findFiles`, `findEntries` and `walk` have the option `skipFolder`, which decides with the path of a folder.
 
 ### Breaking

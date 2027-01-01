@@ -127,6 +127,35 @@ describe("a source", () => {
     expect(Math.max(...source.ranges.map(([, length]) => length))).toBeLessThanOrEqual(64 * 1024);
   });
 
+  it("needs few reads, also for an archive with many entries", async () => {
+    const many = writeZipEntries(Array.from({ length: 5000 }, (_, index) => ({ name: `f${index}`, bytes: utf8("x") })));
+    const source = recorded(many);
+    const list = await listZipEntriesFrom(source);
+    expect(list.ok && list.entries.length).toBe(5000);
+    expect(source.ranges.length).toBeLessThanOrEqual(3);
+    const one = recorded(archive);
+    const entries = await listZipEntriesFrom(one);
+    if (!entries.ok) throw new Error(entries.error.message);
+    one.ranges.length = 0;
+    await all(chunksFrom(await streamZipEntryFrom(one, entries.entries[0]!)));
+    // One read for the local header, and one for each 64 KiB of the data
+    expect(one.ranges.length).toBeLessThanOrEqual(1 + Math.ceil(body.length / (64 * 1024)));
+  });
+
+  it("has a limit for the central directory of a source, which grows with the limit of entries, and none in memory", async () => {
+    const size = 257 * 1024 * 1024;
+    // The pages with zeros take no memory. The end record names a directory of 257 MiB
+    const bytes = new Uint8Array(size + 22);
+    const view = new DataView(bytes.buffer, size);
+    view.setUint32(0, 0x06054b50, true);
+    view.setUint16(8, 1, true);
+    view.setUint16(10, 1, true);
+    view.setUint32(12, size, true);
+    expect(listZipEntries(bytes)).toMatchObject({ ok: false, error: { kind: "bad-record" } });
+    expect(await listZipEntriesFrom(recorded(bytes))).toMatchObject({ ok: false, error: { kind: "limit" } });
+    expect(await listZipEntriesFrom(recorded(bytes), { entries: 100_000 })).toMatchObject({ ok: false, error: { kind: "bad-record" } });
+  });
+
   it("stops its reads after a break, and starts again in a second loop", async () => {
     const source = recorded(archive);
     const list = await listZipEntriesFrom(source);
@@ -207,9 +236,12 @@ describe("writeZipChunks", () => {
   it("writes the sizes and the CRC-32 of a stream after its data", async () => {
     const archive = Buffer.from(await all(writeZipChunks([{ name: "a", bytes: chunksOf(utf8("hello"), 2), method: 0 }])));
     expect(archive.readUInt16LE(6)).toBe(0x0808);
-    expect([archive.readUInt32LE(14), archive.readUInt32LE(18), archive.readUInt32LE(22)]).toEqual([0, 0, 0]);
-    expect(archive.subarray(31, 36).toString()).toBe("hello");
-    expect([archive.readUInt32LE(36), archive.readUInt32LE(40), archive.readUInt32LE(44), archive.readUInt32LE(48)]).toEqual([0x08074b50, 0x3610a686, 5, 5]);
+    // The ZIP64 field of the local header tells a program that reads from a pipe that the sizes of the descriptor have 64 bits
+    expect([archive.readUInt16LE(4), archive.readUInt32LE(14), archive.readUInt32LE(18), archive.readUInt32LE(22)]).toEqual([45, 0, 0xffffffff, 0xffffffff]);
+    expect([archive.readUInt16LE(28), archive.readUInt16LE(31), archive.readUInt16LE(33)]).toEqual([20, 1, 16]);
+    expect(archive.subarray(51, 56).toString()).toBe("hello");
+    expect([archive.readUInt32LE(56), archive.readUInt32LE(60), archive.readBigUInt64LE(64), archive.readBigUInt64LE(72)]).toEqual([0x08074b50, 0x3610a686, 5n, 5n]);
+    expect(archive.readUInt32LE(80)).toBe(0x02014b50);
   });
 
   it("writes a file of files with one chunk of a stream at a time", async () => {
@@ -263,6 +295,47 @@ describe("writeZipChunks", () => {
     }
     await expect.poll(() => released).toBe(true);
     expect(given).toBeLessThan(50);
+  });
+
+  it("gives the open error of a read stream to the caller, and the process continues", async () => {
+    const missing = (): ZipChunksEntry => ({ name: "missing", bytes: createReadStream(join(folder, "missing.bin")) });
+    const large = { name: "large", bytes: chunksOf(randomBytes(2_000_000), 10_000) };
+    await expect(writeFileAtomic(join(folder, "out.zip"), writeZipChunks([missing()]))).rejects.toMatchObject({ code: "ENOENT" });
+    // The second stream fails while the writer reads the first one
+    await expect(writeFileAtomic(join(folder, "out.zip"), writeZipChunks([large, missing()]))).rejects.toMatchObject({ code: "ENOENT" });
+    const one = (async function* () {
+      yield missing();
+    })();
+    await expect(writeFileAtomic(join(folder, "out.zip"), writeZipChunks(one))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(writeFileAtomic(join(folder, "out.bin"), createReadStream(join(folder, "missing.bin")))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it("stops each stream that had no turn: after a field that is not valid, and after a break at the first header", async () => {
+    writeFileSync(join(folder, "in.bin"), randomBytes(1000));
+    const streams = (): [ReturnType<typeof createReadStream>, ReturnType<typeof createReadStream>] => [createReadStream(join(folder, "in.bin")), createReadStream(join(folder, "in.bin"))];
+    const refused = streams();
+    await expect(all(writeZipChunks([{ name: "a", bytes: refused[0], modified: new Date(-1) }, { name: "b", bytes: refused[1] }]))).rejects.toThrow(RangeError);
+    expect(refused.map((stream) => stream.destroyed)).toEqual([true, true]);
+    const left = streams();
+    for await (const chunk of writeZipChunks([{ name: "a", bytes: left[0] }, { name: "b", bytes: left[1] }])) {
+      expect(chunk.length).toBeGreaterThan(0);
+      break;
+    }
+    expect(left.map((stream) => stream.destroyed)).toEqual([true, true]);
+    // Another iterable has no `destroy`, and its iterator has `return`. An error of one stop does not keep the next stream open
+    const stops: string[] = [];
+    const other = (name: string): AsyncIterable<Uint8Array> => ({
+      [Symbol.asyncIterator]: () => ({
+        next: async () => ({ done: true, value: undefined }),
+        return: async () => {
+          stops.push(name);
+          throw new Error("the stop failed");
+        },
+      }),
+    });
+    await expect(all(writeZipChunks([{ name: "a", bytes: other("a"), method: 12 as 0 }, { name: "b", bytes: other("b") }]))).rejects.toThrow(RangeError);
+    expect(stops).toEqual(["a", "b"]);
   });
 
   it("refuses a text chunk, a folder with a stream, and the fields that writeZipEntries refuses", async () => {
