@@ -179,7 +179,7 @@ describe("findFilesAsync and findEntriesAsync", () => {
   });
 
   it("reject with an error of the pattern", async () => {
-    await expect(findFilesAsync({ root, include: ["[z-a]/**"] })).rejects.toBeInstanceOf(Error);
+    await expect(findFilesAsync({ root, include: ["{a,b*c}".repeat(13)] })).rejects.toThrow(RangeError);
   });
 
   it("give the event loop a turn during the walk", async () => {

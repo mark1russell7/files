@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { globToRegExp, matchesGlob } from "./glob.ts";
 
-/** The copy of release-train, word for word. In its patterns, `*` stands for any text, and each other character is plain text. */
+/** The reference of this option, with no regular expression: a `*` stands for any text, and each other character is plain text. */
 function globMatch(pattern: string, text: string): boolean {
   const parts = pattern.split("*");
   if (parts.length === 1) return pattern === text;
@@ -56,7 +56,7 @@ describe("the option slash", () => {
   });
 });
 
-describe("the option slash and the copy of release-train", () => {
+describe("the option slash and its reference", () => {
   it("agree on each pattern of plain text and *, for generated texts", () => {
     const part = fc.constantFrom("a", "b", "@", "/", "-", ".", "+", "$", "ab", "a/");
     const pattern = fc.array(fc.oneof(part, fc.constant("*")), { maxLength: 7 }).map((parts) => parts.join("")).filter((one) => !one.startsWith("./"));
@@ -84,7 +84,7 @@ describe("the option slash and the copy of release-train", () => {
     ["a group is not its own text", "{a,b}", "{a,b}", false, true],
     ["a leading ./ has no effect", "./a*", "a/b", true, false],
     ["a \\ is a /", "a\\*", "a/b", true, false],
-  ])("differ in one form: %s", (_form, glob, text, home, copy) => {
-    expect([matches(glob, text), globMatch(glob, text)]).toEqual([home, copy]);
+  ])("differ in one form: %s", (_form, glob, text, home, reference) => {
+    expect([matches(glob, text), globMatch(glob, text)]).toEqual([home, reference]);
   });
 });

@@ -5,11 +5,13 @@
 
 import { lstatSync, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import { lstat, readdir, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
-import { folderExpression } from "./glob-source.ts";
+import { isAbsolute, join, posix, relative, resolve } from "node:path";
+import { codeOf, isMissing, noEntry } from "./fs-errors.ts";
+import { folderExpression, normalize } from "./glob-source.ts";
 import { globBase, globToRegExp, isGlob } from "./glob.ts";
 import { isInside, toPosix } from "./paths.ts";
-import { runAsync, runSync } from "./steps.ts";
+import { ReadAhead } from "./read-ahead.ts";
+import { perform, runAsync, runSync } from "./steps.ts";
 
 /** The names of the folders that `findFiles` does not enter by default. */
 export const SKIPPED_FOLDERS: readonly string[] = ["node_modules", ".git"];
@@ -52,7 +54,12 @@ export interface LeftOut {
 export interface FindOptions {
   /** The folder of the include patterns. */
   readonly root: string;
+  /**
+   * The patterns of the result. A `..` is permitted before the first glob character, and a pattern with a later `..` is a `RangeError`.
+   * A pattern with a `/` at its end matches only folders, so `findFiles` gives nothing for it.
+   */
   readonly include: readonly string[];
+  /** The patterns of the paths that the walk leaves out. They match a dot entry also when `dot` is `false`. */
   readonly ignore?: readonly string[] | undefined;
   /** The folder of the ignore patterns. The default is `root`. */
   readonly ignoreRoot?: string | undefined;
@@ -77,15 +84,36 @@ export interface FindOptions {
   readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
 }
 
-/** This function gives the pattern with `/`, relative to `root`. An absolute pattern becomes relative. */
-function relativePattern(root: string, pattern: string): string {
-  const normalized = pattern.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
-  return isAbsolute(normalized) ? toPosix(relative(root, normalized)) : normalized;
+/** The options of `findFilesAsync` and `findEntriesAsync`. */
+export interface FindAsyncOptions extends FindOptions {
+  /** The walk ends when this signal aborts, and its promise rejects with the reason of the signal. */
+  readonly signal?: AbortSignal | undefined;
 }
 
-/** One request of a walk to the file system. A driver answers it with `node:fs` or with `node:fs/promises`. */
+/**
+ * This function gives the pattern with `/`, relative to `root`, in the form of the paths of a walk. Those paths have no `.`, no empty
+ * segment and no `..` after a name. An absolute pattern becomes relative.
+ * @throws RangeError for a `..` after the first glob character. The folder above a wildcard has no name that the walk can compare.
+ */
+function relativePattern(root: string, pattern: string): string {
+  const normalized = normalize(pattern);
+  const base = globBase(normalized);
+  const rest = normalized.slice(base.length);
+  if (!isGlob(rest)) return isAbsolute(normalized) ? toPosix(relative(root, normalized)) : normalized;
+  if (/(?:^|[/{,])\.\.(?:[/},]|$)/.test(rest)) throw new RangeError(`The pattern ${JSON.stringify(pattern)} has a ".." after a glob character. Write the path of the folder.`);
+  const start = isAbsolute(normalized) ? toPosix(relative(root, base)) : posix.normalize(base).replace(/\/$/, "");
+  const names = rest.split("/").filter((name) => name !== "" && name !== ".");
+  const folders = start === "." || start === "" ? "" : `${start}/`;
+  return `${folders}${names.join("/")}${rest.endsWith("/") ? "/" : ""}`;
+}
+
+/**
+ * One request of a walk to the file system. A driver answers it with `node:fs` or with `node:fs/promises`. The request `ahead` has no
+ * answer. It names the folders that the walk reads next, in this order, so the async driver reads some of them at one time.
+ */
 type Request =
   | { readonly op: "readdir"; readonly path: string }
+  | { readonly op: "ahead"; readonly paths: readonly string[] }
   | { readonly op: "lstat"; readonly path: string }
   | { readonly op: "stat"; readonly path: string };
 
@@ -96,7 +124,7 @@ type Steps<T> = Generator<Request, T, unknown>;
 interface Visit {
   readonly base: string;
   /** This function tells if a glob matches the path. */
-  readonly matches: (path: string) => boolean;
+  readonly matches: (path: string, kind: EntryKind) => boolean;
   /** This function tells if a path below the folder can have a match. The walk does not read each other folder. */
   readonly needed: (path: string) => boolean;
 }
@@ -105,61 +133,64 @@ interface Visit {
 function visitsOf(root: string, include: readonly string[], glob: { readonly dot: boolean }): Visit[] {
   const globs = include.map((pattern) => relativePattern(root, pattern)).filter(isGlob);
   const byBase = Map.groupBy(globs, (one) => resolve(root, globBase(one)));
-  const someOf = (expressions: readonly RegExp[]) => (path: string): boolean => {
+  return Array.from(byBase, ([base, ones]) => {
+    const folders = ones.map((one) => folderExpression(one, glob.dot));
+    return {
+      base,
+      matches: matcherOf(root, ones.map((one) => globToRegExp(one, glob))),
+      needed: (path) => {
+        const name = toPosix(relative(root, path));
+        return folders.some((one) => one.test(name));
+      },
+    };
+  });
+}
+
+/** This function gives the test of a path against the expressions of some patterns. A pattern with a `/` at its end matches only a folder. */
+function matcherOf(root: string, expressions: readonly RegExp[]): (path: string, kind: EntryKind) => boolean {
+  return (path, kind) => {
     const name = toPosix(relative(root, path));
-    return expressions.some((one) => one.test(name));
+    return expressions.some((one) => one.test(name) || (kind === "directory" && one.test(`${name}/`)));
   };
-  return Array.from(byBase, ([base, ones]) => ({
-    base,
-    matches: someOf(ones.map((one) => globToRegExp(one, glob))),
-    needed: someOf(ones.map((one) => folderExpression(one, glob.dot))),
-  }));
+}
+
+/** The steps that read the folders of one walk. */
+interface FolderReader {
+  /** This step gives the entries of a folder. */
+  readonly read: (path: string) => Steps<Dirent[]>;
+  /** This step tells the driver which folders the walk reads next. */
+  readonly ahead: (paths: readonly string[]) => Steps<void>;
 }
 
 /**
- * This function gives the step that reads a folder. The visits of two folders can meet when one folder is in the other. Only there, the
+ * This function gives the steps that read the folders. The visits of two folders can meet when one folder is in the other. Only there, the
  * step keeps the entries, so the walk reads each folder one time.
  */
-function folderReader(visits: readonly Visit[]): (path: string) => Steps<Dirent[]> {
+function folderReader(visits: readonly Visit[]): FolderReader {
   const shared = visits.filter(({ base }) => visits.some((other) => other.base !== base && isInside(other.base, base)));
   const kept = new Map<string, Dirent[]>();
-  return function* (path) {
-    const entries = kept.get(path) ?? ((yield { op: "readdir", path }) as Dirent[]);
-    if (shared.some(({ base }) => isInside(base, path))) kept.set(path, entries);
-    return entries;
+  return {
+    *read(path) {
+      const entries = kept.get(path) ?? (yield* perform<Request, Dirent[]>({ op: "readdir", path }));
+      if (shared.some(({ base }) => isInside(base, path))) kept.set(path, entries);
+      return entries;
+    },
+    *ahead(paths) {
+      const unread = paths.filter((path) => !kept.has(path));
+      if (unread.length > 1) yield { op: "ahead", paths: unread };
+    },
   };
 }
 
 /** This step gives the `lstat` result of a path, or `undefined` when no entry is at the path. */
-function* lstatOf(path: string): Steps<Stats | undefined> {
-  return (yield { op: "lstat", path }) as Stats | undefined;
-}
+const lstatOf = (path: string): Steps<Stats | undefined> => perform<Request, Stats | undefined>({ op: "lstat", path });
 
 /** This step gives the `stat` result of a path, or `undefined` when the path does not exist. A link gives its target. */
-function* statOf(path: string): Steps<Stats | undefined> {
-  return (yield { op: "stat", path }) as Stats | undefined;
-}
-
-/**
- * The codes of the errors that tell that no entry is at a path. For a path under a file, Windows gives `ENOENT` and Linux
- * gives `ENOTDIR`. The other codes are for a loop of links, and for a name that no file can have.
- */
-const NO_ENTRY: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG", "EINVAL", "ERR_INVALID_ARG_VALUE"]);
-
-/** This function gives the code of an error of `node:fs`, or an empty text for another value. */
-function codeOf(error: unknown): string {
-  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
-  return typeof code === "string" ? code : "";
-}
-
-/** This function gives `undefined` for an error that tells that no entry is at the path. It throws each other error. */
-function noEntry(error: unknown): undefined {
-  if (NO_ENTRY.has(codeOf(error))) return undefined;
-  throw error;
-}
+const statOf = (path: string): Steps<Stats | undefined> => perform<Request, Stats | undefined>({ op: "stat", path });
 
 /** This function answers a request with the sync functions of `node:fs`. */
 function answerSync(request: Request): unknown {
+  if (request.op === "ahead") return undefined;
   if (request.op === "readdir") return readdirSync(request.path, { withFileTypes: true });
   try {
     // With throwIfNoEntry, a missing path costs no exception
@@ -169,10 +200,15 @@ function answerSync(request: Request): unknown {
   }
 }
 
-/** This function answers a request with `node:fs/promises`, with the same answers as `answerSync`. */
-async function answerAsync(request: Request): Promise<unknown> {
-  if (request.op === "readdir") return readdir(request.path, { withFileTypes: true });
-  return (request.op === "lstat" ? lstat : stat)(request.path).catch(noEntry);
+/** This function does the steps of one walk with `node:fs/promises`. The answers are the same as the answers of `answerSync`. */
+function walkAsync<T>(steps: Steps<T>, signal: AbortSignal | undefined): Promise<T> {
+  const folders = new ReadAhead((path) => readdir(path, { withFileTypes: true }));
+  const answer = async (request: Request): Promise<unknown> => {
+    if (request.op === "ahead") return folders.plan(request.paths);
+    if (request.op === "readdir") return folders.read(request.path);
+    return (request.op === "lstat" ? lstat : stat)(request.path).catch(noEntry);
+  };
+  return runAsync(steps, answer, signal).finally(() => folders.stop());
 }
 
 /** The parts of the options that a walk uses: the root, the skipped names, the glob options and the ignore test. */
@@ -180,12 +216,8 @@ function prepare(options: FindOptions) {
   const root = resolve(options.root);
   const ignoreRoot = resolve(options.ignoreRoot ?? root);
   const glob = { dot: options.dot ?? true };
-  const ignore = (options.ignore ?? []).map((pattern) => globToRegExp(relativePattern(ignoreRoot, pattern), glob));
-  // A pattern "**/dist/**" matches the files of a folder, so the test of a folder also adds a "/"
-  const isIgnored = (path: string, kind: EntryKind): boolean => {
-    const relativePath = toPosix(relative(ignoreRoot, path));
-    return ignore.some((pattern) => pattern.test(relativePath) || (kind === "directory" && pattern.test(`${relativePath}/`)));
-  };
+  // The option `dot` is about the files that the caller wants. A file that the caller ignores is not one of them, also with a dot
+  const isIgnored = matcherOf(ignoreRoot, (options.ignore ?? []).map((pattern) => globToRegExp(relativePattern(ignoreRoot, pattern))));
   return { root, skip: new Set(options.skip ?? SKIPPED_FOLDERS), glob, isIgnored };
 }
 
@@ -281,13 +313,13 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
     if (!/[*?]/.test(normalized)) yield* findNamed(resolve(root, normalized), wild, filesOnly, findings);
   }
   const visits = visitsOf(root, options.include, glob);
-  const readFolder = folderReader(visits);
+  const folders = folderReader(visits);
   for (const { base, matches, needed } of visits) {
     /** This step records a link that is not in the result, when a pattern matches it or when it hides a folder of a pattern. */
     function* leaveLink(path: string): Steps<void> {
       if (!findings.reports) return;
       try {
-        if (matches(path) || (needed(path) && (yield* statOf(path))?.isDirectory())) findings.leave(path, "link", "symlink");
+        if (matches(path, "symlink") || (needed(path) && (yield* statOf(path))?.isDirectory())) findings.leave(path, "link", "symlink");
       } catch (error) {
         findings.refused(path, "symlink", error);
       }
@@ -296,19 +328,20 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
     function* visit(folder: string): Steps<void> {
       let entries: Dirent[];
       try {
-        entries = yield* readFolder(folder);
+        entries = yield* folders.read(folder);
       } catch (error) {
         // A folder that went away during the walk has no entries
-        if (["ENOENT", "ENOTDIR"].includes(codeOf(error))) findings.leave(folder, "missing", null);
+        if (isMissing(error)) findings.leave(folder, "missing", null);
         else findings.refused(folder, "directory", error);
         return;
       }
+      const enter: string[] = [];
       for (const entry of entries) {
         const path = join(folder, entry.name);
         const kind = kindOf(entry);
         if (kind === "directory") {
           const enters = needed(path);
-          const matched = !filesOnly && matches(path);
+          const matched = !filesOnly && matches(path, kind);
           // No pattern can match this folder or an entry below it, so the walk leaves out nothing here
           if (!enters && !matched) continue;
           if (skip.has(entry.name)) findings.leave(path, "skipped", kind);
@@ -317,14 +350,16 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
           else if (options.skipFolder?.(path) === true) findings.leave(path, "skipped", kind);
           else {
             if (matched) findings.add(path, kind);
-            if (enters) yield* visit(path);
+            if (enters) enter.push(path);
           }
-        } else if (!matches(path)) {
+        } else if (!matches(path, kind)) {
           if (kind === "symlink") yield* leaveLink(path);
         } else if (isIgnored(path, kind)) findings.leave(path, "ignored", kind);
         else if (!filesOnly || kind === "file") findings.add(path, kind);
         else findings.leave(path, kind === "symlink" ? "link" : "kind", kind);
       }
+      yield* folders.ahead(enter);
+      for (const path of enter) yield* visit(path);
     }
 
     // The pattern names its base folder, so the walk enters it: also a link, a skipped name and an ignored folder
@@ -341,7 +376,7 @@ function* findSteps(options: FindOptions, filesOnly: boolean): Steps<FoundEntry[
     else if (!target) findings.leave(base, "link", kindOf(own));
     else if (!target.isDirectory()) findings.leave(base, "kind", kindOf(own));
     else {
-      if (!filesOnly && base !== root && matches(base)) {
+      if (!filesOnly && base !== root && matches(base, "directory")) {
         // The base folder of "x/**" is "x": it is an entry of the walk, as each folder under it
         if (isIgnored(base, "directory")) findings.leave(base, "ignored", kindOf(own));
         else findings.add(base, kindOf(own));
@@ -368,10 +403,10 @@ export function findFiles(options: FindOptions): string[] {
 
 /**
  * This function gives the result of `findFiles` with the functions of `node:fs/promises`. The walk
- * does not block the event loop.
+ * does not block the event loop, and it reads up to 16 folders at one time. The option `signal` stops it.
  */
-export async function findFilesAsync(options: FindOptions): Promise<string[]> {
-  return pathsOf(await runAsync(findSteps(options, true), answerAsync));
+export async function findFilesAsync(options: FindAsyncOptions): Promise<string[]> {
+  return pathsOf(await walkAsync(findSteps(options, true), options.signal));
 }
 
 /**
@@ -390,10 +425,10 @@ export function findEntries(options: FindOptions): FoundEntry[] {
 
 /**
  * This function gives the result of `findEntries` with the functions of `node:fs/promises`. The walk
- * does not block the event loop.
+ * does not block the event loop, and it reads up to 16 folders at one time. The option `signal` stops it.
  */
-export function findEntriesAsync(options: FindOptions): Promise<FoundEntry[]> {
-  return runAsync(findSteps(options, false), answerAsync);
+export function findEntriesAsync(options: FindAsyncOptions): Promise<FoundEntry[]> {
+  return walkAsync(findSteps(options, false), options.signal);
 }
 
 /** One entry of a walk. */
@@ -410,7 +445,7 @@ export interface WalkEntry {
 
 /** The options of `walk`. */
 export interface WalkOptions {
-  /** The absolute paths that the walk leaves out, with their contents. */
+  /** The paths that the walk leaves out, with their contents. A relative path is relative to `base`. */
   readonly exclude?: ReadonlySet<string> | undefined;
   /**
    * This function gets the absolute path of each folder that the walk finds below the names. With `true`, the walk leaves
@@ -422,33 +457,37 @@ export interface WalkOptions {
    * readable and a name that does not exist do not end the walk. Without it, the walk throws the error.
    */
   readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
+  /** The walk ends when this signal aborts, and it throws the reason of the signal. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /**
  * This function gives each entry at and under the names, relative to `base`, depth first. A folder
  * comes before its contents, and the contents come in the order of their names. The walk does not
- * follow a symbolic link, and it gives each name one time. A name that does not exist makes the
- * walk throw the error of `lstat` (`ENOENT`). An entry that goes away during the walk is left out.
+ * follow a symbolic link, and it gives each path one time, also for the names `a`, `./a` and `a/`. A
+ * name that does not exist makes the walk throw the error of `lstat` (`ENOENT`). An entry that goes
+ * away during the walk is left out. The name of an entry has no `.` and no empty segment, and the name
+ * of `base` itself is `.`.
  */
 export async function* walk(base: string, names: readonly string[], options: WalkOptions = {}): AsyncGenerator<WalkEntry> {
-  const exclude = options.exclude ?? new Set<string>();
-  const { onLeftOut } = options;
+  const exclude = new Set(Array.from(options.exclude ?? [], (path) => resolve(base, path)));
+  const { onLeftOut, signal } = options;
   const seen = new Set<string>();
 
   /** This function records a failed read. It throws the error when it is a gap and the caller does not ask for the list. */
   const failed = (path: string, kind: EntryKind | null, error: unknown, named: boolean): void => {
     const code = codeOf(error);
-    const gone = code === "ENOENT" || code === "ENOTDIR";
+    const gone = isMissing(error);
     if (code === "" || (onLeftOut === undefined && (named || !gone))) throw error;
     onLeftOut?.(gone ? { path, reason: "missing", kind: null } : { path, reason: "unreadable", kind, code });
   };
 
-  const own = new Set(names);
+  const own = new Set(names.map((name) => resolve(base, name)));
 
-  async function* visit(name: string, named: boolean): AsyncGenerator<WalkEntry> {
-    const path = resolve(base, ...name.split("/"));
-    if (seen.has(name)) return;
-    seen.add(name);
+  async function* visit(path: string, name: string, named: boolean): AsyncGenerator<WalkEntry> {
+    signal?.throwIfAborted();
+    if (seen.has(path)) return;
+    seen.add(path);
     if (exclude.has(path)) {
       onLeftOut?.({ path, reason: "ignored", kind: await lstat(path).then(kindOf, () => null) });
       return;
@@ -461,7 +500,7 @@ export async function* walk(base: string, names: readonly string[], options: Wal
     }
     const kind = kindOf(stats);
     // A folder below one name can be another name, and the walk enters each folder of the names
-    if (kind === "directory" && !own.has(name) && options.skipFolder?.(path) === true) {
+    if (kind === "directory" && !own.has(path) && options.skipFolder?.(path) === true) {
       onLeftOut?.({ path, reason: "skipped", kind });
       return;
     }
@@ -473,8 +512,8 @@ export async function* walk(base: string, names: readonly string[], options: Wal
     } catch (error) {
       return failed(path, kind, error, false);
     }
-    for (const child of children.sort(byName)) yield* visit(`${name}/${child}`, false);
+    for (const child of children.sort(byName)) yield* visit(join(path, child), name === "." ? child : `${name}/${child}`, false);
   }
 
-  for (const name of names) yield* visit(name, true);
+  for (const name of names) yield* visit(resolve(base, name), posix.normalize(toPosix(name)).replace(/(?<=.)\/$/, ""), true);
 }
