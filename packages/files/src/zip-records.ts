@@ -37,6 +37,8 @@ export const UNIX_TYPES = { file: 0o100000, directory: 0o040000, symlink: 0o1200
 /** The largest values of a field of 16 bits and of a field of 32 bits. Each one also tells that the value is in a ZIP64 record. */
 export const MAX16 = 0xffff;
 export const MAX32 = 0xffffffff;
+/** The last second of the extended timestamp, 2038-01-19. The field is a signed number of 32 bits. */
+export const MAX_SECONDS = 0x7fffffff;
 
 /** The versions of the format: 2.0 for deflate and folders, and 4.5 for ZIP64. */
 const VERSION = 20;

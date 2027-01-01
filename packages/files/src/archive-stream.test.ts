@@ -261,18 +261,18 @@ describe("deflateParts", () => {
 
 describe("writeZipChunks", () => {
   const entry = fc.record({
-    name: fc.string({ minLength: 1, maxLength: 12 }).filter((name) => !name.endsWith("/")),
+    name: fc.string({ minLength: 1, maxLength: 12 }).filter((name) => !name.endsWith("/") && !name.includes("\\")),
     bytes: fc.uint8Array({ maxLength: 400 }),
     method: fc.constantFrom<0 | 8>(0, 8),
     mode: fc.option(fc.integer({ min: 0, max: 0o7777 }), { nil: null }),
-    modified: fc.option(fc.integer({ min: 0, max: 0xffffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
+    modified: fc.option(fc.integer({ min: 0, max: 0x7fffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
     /** The size of each chunk, or 0 for the bytes as one array. */
     chunk: fc.integer({ min: 0, max: 100 }),
   });
 
   it("gives an archive that reads back as the archive of writeZipEntries, for bytes and for streams", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(entry, { maxLength: 5 }), fc.constantFrom<"auto" | "always">("auto", "always"), async (entries, zip64) => {
+      fc.asyncProperty(fc.uniqueArray(entry, { maxLength: 5, selector: (each) => each.name }), fc.constantFrom<"auto" | "always">("auto", "always"), async (entries, zip64) => {
         const streamed = entries.map(({ chunk, ...one }): ZipChunksEntry => ({ ...one, bytes: chunk === 0 ? one.bytes : chunksOf(one.bytes, chunk) }));
         const archive = await all(writeZipChunks(streamed, { zip64 }));
         expect(readZipEntries(archive)).toEqual(readZipEntries(writeZipEntries(entries)));

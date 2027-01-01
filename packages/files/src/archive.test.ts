@@ -335,15 +335,15 @@ describe("readZipEntries", () => {
 
 describe("writeZipEntries", () => {
   const entry = fc.record({
-    name: fc.string({ minLength: 1, maxLength: 40 }).filter((name) => !name.endsWith("/")),
+    name: fc.string({ minLength: 1, maxLength: 40 }).filter((name) => !name.endsWith("/") && !name.includes("\\")),
     bytes: fc.uint8Array({ maxLength: 2000 }),
     method: fc.constantFrom<0 | 8>(0, 8),
-    modified: fc.option(fc.integer({ min: 0, max: 0xffffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
+    modified: fc.option(fc.integer({ min: 0, max: 0x7fffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
   });
 
   it("writes an archive that readZipEntries reads back: each name, its bytes and its time to the second", () => {
     fc.assert(
-      fc.property(fc.array(entry, { maxLength: 8 }), (entries) => {
+      fc.property(fc.uniqueArray(entry, { maxLength: 8, selector: (each) => each.name }), (entries) => {
         const result = readZipEntries(writeZipEntries(entries));
         expect(result.ok).toBe(true);
         if (!result.ok) return;
