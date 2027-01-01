@@ -304,3 +304,47 @@ describe("on random trees and options", () => {
     expect([...reasons].sort()).toEqual(["ignored", "kind", "link", "missing", "skipped"]);
   });
 });
+
+describe("the option skipFolder", () => {
+  /** This function tells if a folder is a repository of its own. A name does not tell it. */
+  const ownRepository = (path: string): boolean => readdirSync(path).includes(".git");
+
+  it("keeps findFiles and findEntries out of a folder that the function names, and tells it", async () => {
+    write("a.txt", "sub/b.txt", "other/.git/config", "other/c.txt", "sub/deep/.git/config", "sub/deep/d.txt");
+    const leftOut = ["skipped directory other", "skipped directory sub/deep"];
+    expect(files({ include: ["**/*.txt"], skipFolder: ownRepository })).toEqual({ found: ["a.txt", "sub/b.txt"], leftOut });
+    expect(entries({ include: ["**"], skipFolder: ownRepository })).toEqual({ found: ["file a.txt", "directory sub", "file sub/b.txt"], leftOut });
+    const options = { root, include: ["**/*.txt"], skipFolder: ownRepository };
+    expect(await findFilesAsync(options)).toEqual(findFiles(options));
+  });
+
+  it("does not ask for a name of skip, for an ignored folder, for a folder that no pattern needs, or for the folder that a pattern names", () => {
+    write("node_modules/p.txt", "docs/c.txt", "src/x/a.txt");
+    const asked: string[] = [];
+    const skipFolder = (path: string): boolean => {
+      asked.push(rel(path));
+      return path === join(root, "src");
+    };
+    expect(files({ include: ["src/**/*.txt"], skipFolder }).found).toEqual(["src/x/a.txt"]);
+    expect(files({ include: ["*.txt"], skipFolder }).found).toEqual([]);
+    expect(asked).toEqual(["src/x"]);
+    expect(files({ include: ["**/*.txt"], ignore: ["docs/**", "src/x/**"], skipFolder })).toEqual({ found: [], leftOut: ["ignored directory docs", "skipped directory node_modules", "skipped directory src"] });
+    expect(asked).toEqual(["src/x", "src"]);
+  });
+
+  it("keeps walk out of a folder below its names", async () => {
+    write("a/b.txt", "a/node_modules/p/i.js", "node_modules/q.js");
+    const leftOut: string[] = [];
+    const found: string[] = [];
+    const skipFolder = (path: string): boolean => path.endsWith("node_modules");
+    for await (const entry of walk(root, ["a", "node_modules"], { skipFolder, onLeftOut: (one) => leftOut.push(line(one)) })) found.push(entry.name);
+    expect(found).toEqual(["a", "a/b.txt", "node_modules", "node_modules/q.js"]);
+    expect(leftOut).toEqual(["skipped directory a/node_modules"]);
+    // The folder is a name of its own, below another name. The order of the names does not change the files
+    for (const names of [["a", "a/node_modules"], ["a/node_modules", "a"]]) {
+      const both: string[] = [];
+      for await (const entry of walk(root, names, { skipFolder, onLeftOut: (one) => both.push(line(one)) })) both.push(entry.name);
+      expect(both.sort()).toEqual(["a", "a/b.txt", "a/node_modules", "a/node_modules/p", "a/node_modules/p/i.js"]);
+    }
+  });
+});

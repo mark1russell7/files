@@ -37,6 +37,7 @@ joinUrlPath: .#joinUrlPath
 lsMode: .#lsMode
 matchesGlob: .#matchesGlob
 nameKey: .#nameKey
+pathInside: .#pathInside
 pathKey: .#pathKey
 pathKeys: .#pathKeys
 resolvePath: .#resolvePath
@@ -51,7 +52,7 @@ withoutEndSlash: .#withoutEndSlash
 
 ARCHIVE_ERROR_KINDS: ./archive#ARCHIVE_ERROR_KINDS
 ArchiveEntry: ./archive#ArchiveEntry
-ArchiveEntryKind: ./archive#ArchiveEntryKind
+type ArchiveEntryKind: ./archive#ArchiveEntryKind
 ArchiveError: ./archive#ArchiveError
 ArchiveErrorKind: ./archive#ArchiveErrorKind
 type ArchiveEscape: ./archive#ArchiveEscape
@@ -72,27 +73,38 @@ type TarError: ./archive#TarError
 type TarErrorKind: ./archive#TarErrorKind
 type TarLimits: ./archive#TarLimits
 type TarListResult: ./archive#TarListResult
+type ZipChunksEntry: ./archive#ZipChunksEntry
 ZipEntryInfo: ./archive#ZipEntryInfo
 ZipListResult: ./archive#ZipListResult
 ZipMissingEntry: ./archive#ZipMissingEntry
+type ZipSource: ./archive#ZipSource
 ZipStreamLimits: ./archive#ZipStreamLimits
 ZipStreamResult: ./archive#ZipStreamResult
-ZipWriteEntry: ./archive#ZipWriteEntry
+type ZipWriteEntry: ./archive#ZipWriteEntry
+type ZipWriteFields: ./archive#ZipWriteFields
+type ZipWriteOptions: ./archive#ZipWriteOptions
 crc32: ./archive#crc32
 findEscapes: ./archive#findEscapes
 listTarEntries: ./archive#listTarEntries
 listZipEntries: ./archive#listZipEntries
+listZipEntriesFrom: ./archive#listZipEntriesFrom
 readZipEntries: ./archive#readZipEntries
 streamZipEntry: ./archive#streamZipEntry
+streamZipEntryFrom: ./archive#streamZipEntryFrom
+writeZipChunks: ./archive#writeZipChunks
 writeZipEntries: ./archive#writeZipEntries
+zipFileSource: ./archive#zipFileSource
 
 ## ./atomic (build/atomic.d.ts): names
 
+LockRetryOptions: ./atomic#LockRetryOptions
 RenameRetryOptions: ./atomic#RenameRetryOptions
 WINDOWS_RENAME_RETRY_MS: ./atomic#WINDOWS_RENAME_RETRY_MS
 WriteFileAtomicOptions: ./atomic#WriteFileAtomicOptions
 renameWithRetry: ./atomic#renameWithRetry
 renameWithRetrySync: ./atomic#renameWithRetrySync
+retryWhileLocked: ./atomic#retryWhileLocked
+retryWhileLockedSync: ./atomic#retryWhileLockedSync
 writeFileAtomic: ./atomic#writeFileAtomic
 writeFileAtomicSync: ./atomic#writeFileAtomicSync
 
@@ -191,6 +203,7 @@ export interface FindOptions {
   readonly ignore?: readonly string[] | undefined;
   readonly ignoreRoot?: string | undefined;
   readonly skip?: readonly string[] | undefined;
+  readonly skipFolder?: ((path: string) => boolean) | undefined;
   readonly dot?: boolean | undefined;
   readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
 }
@@ -244,6 +257,7 @@ export interface WalkEntry {
 ### .#WalkOptions
 export interface WalkOptions {
   readonly exclude?: ReadonlySet<string> | undefined;
+  readonly skipFolder?: ((path: string) => boolean) | undefined;
   readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
 }
 
@@ -303,6 +317,9 @@ export declare function matchesGlob(path: string, glob: string, options?: GlobOp
 
 ### .#nameKey
 export declare function nameKey(name: string): string;
+
+### .#pathInside
+export declare function pathInside(folder: string, path: string, platform?: NodeJS.Platform): string | undefined;
 
 ### .#pathKey
 export declare function pathKey(path: string, platform?: NodeJS.Platform): string;
@@ -464,6 +481,11 @@ export type TarListResult = {
   readonly error: TarError;
 };
 
+### ./archive#ZipChunksEntry
+export interface ZipChunksEntry extends ZipWriteFields {
+  readonly bytes: Uint8Array | AsyncIterable<Uint8Array>;
+}
+
 ### ./archive#ZipEntryInfo
 export interface ZipEntryInfo {
   readonly name: string;
@@ -493,6 +515,12 @@ export interface ZipMissingEntry {
   readonly entry: string;
 }
 
+### ./archive#ZipSource
+export interface ZipSource {
+  readonly size: number;
+  read(offset: number, length: number): Promise<Uint8Array>;
+}
+
 ### ./archive#ZipStreamLimits
 export interface ZipStreamLimits {
   readonly entryBytes?: number | undefined;
@@ -510,13 +538,22 @@ export type ZipStreamResult = {
 };
 
 ### ./archive#ZipWriteEntry
-export interface ZipWriteEntry {
+export interface ZipWriteEntry extends ZipWriteFields {
+  readonly bytes: Uint8Array;
+}
+
+### ./archive#ZipWriteFields
+export interface ZipWriteFields {
   readonly name: string;
   readonly kind?: ArchiveEntryKind;
   readonly mode?: number | null;
-  readonly bytes: Uint8Array;
   readonly modified?: Date | null;
   readonly method?: 0 | 8;
+}
+
+### ./archive#ZipWriteOptions
+export interface ZipWriteOptions {
+  readonly zip64?: "auto" | "always" | undefined;
 }
 
 ### ./archive#crc32
@@ -531,14 +568,31 @@ export declare function listTarEntries(source: AsyncIterable<Uint8Array> | Itera
 ### ./archive#listZipEntries
 export declare function listZipEntries(bytes: Uint8Array, limits?: Pick<ArchiveOptions, "entries" | "folders">): ZipListResult;
 
+### ./archive#listZipEntriesFrom
+export declare function listZipEntriesFrom(source: ZipSource, limits?: Pick<ArchiveOptions, "entries" | "folders">): Promise<ZipListResult>;
+
 ### ./archive#readZipEntries
 export declare function readZipEntries(bytes: Uint8Array, limits?: ArchiveOptions): ArchiveResult;
 
 ### ./archive#streamZipEntry
 export declare function streamZipEntry(bytes: Uint8Array, name: string, limits?: ZipStreamLimits): ZipStreamResult;
 
+### ./archive#streamZipEntryFrom
+export declare function streamZipEntryFrom(source: ZipSource, entry: ZipEntryInfo, limits?: Pick<ZipStreamLimits, "entryBytes">): Promise<ZipStreamResult>;
+
+### ./archive#writeZipChunks
+export declare function writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<ZipChunksEntry>, options?: ZipWriteOptions): AsyncGenerator<Uint8Array, void, undefined>;
+
 ### ./archive#writeZipEntries
-export declare function writeZipEntries(entries: readonly ZipWriteEntry[]): Uint8Array;
+export declare function writeZipEntries(entries: readonly ZipWriteEntry[], options?: ZipWriteOptions): Uint8Array;
+
+### ./archive#zipFileSource
+export declare function zipFileSource(handle: FileHandle): Promise<ZipSource>;
+
+### ./atomic#LockRetryOptions
+export interface LockRetryOptions {
+  retryMs?: number | undefined;
+}
 
 ### ./atomic#RenameRetryOptions
 export interface RenameRetryOptions {
@@ -561,6 +615,12 @@ export declare function renameWithRetry(from: string, to: string, options?: Rena
 
 ### ./atomic#renameWithRetrySync
 export declare function renameWithRetrySync(from: string, to: string, options?: RenameRetryOptions): void;
+
+### ./atomic#retryWhileLocked
+export declare function retryWhileLocked<T>(operation: () => T | Promise<T>, options?: LockRetryOptions): Promise<T>;
+
+### ./atomic#retryWhileLockedSync
+export declare function retryWhileLockedSync<T>(operation: () => T, options?: LockRetryOptions): T;
 
 ### ./atomic#writeFileAtomic
 export declare function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options?: WriteFileAtomicOptions): Promise<void>;

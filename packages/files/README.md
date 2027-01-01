@@ -9,13 +9,16 @@ npm install @mark1russell7/files
 ## Paths
 
 ```ts
-import { expandHome, findUp, isInside, resolvePath, samePath, toPosix } from "@mark1russell7/files";
+import { expandHome, findUp, isInside, pathInside, resolvePath, samePath, toPosix } from "@mark1russell7/files";
 
 expandHome("~/notes");                  // the home folder joined with "notes"
 resolvePath("~/a", "/work");            // resolve() after expandHome
 isInside("/work", "/work/..x/a");       // true: "..x" is a name, not the parent
 isInside("/work", "/work2");            // false
 isInside("/srv/A", "/srv/a", "linux");  // false: the rules of Linux, also on a Windows host
+pathInside("/work", "/work/src/a.ts");  // "src/a.ts": the path below the folder, with "/" separators
+pathInside("/work", "/work");           // "": the folder itself
+pathInside("/work", "/other/a.ts");     // undefined: the path is not inside the folder
 samePath("C:\\Git\\", "c:\\git", "win32"); // true: on Windows, the case and an end separator are not significant
 toPosix("a\\b", "\\");                  // "a/b"
 findUp("package.json", process.cwd());  // the nearest file of the name, or null
@@ -27,10 +30,12 @@ Three functions give keys for a comparison of paths:
 import { nameKey, pathKey, pathKeys } from "@mark1russell7/files";
 
 pathKey("C:\\Git\\A.txt", "win32");     // "c:/git/a.txt": one key for a map or a set
-pathKey("/srv/A", "linux");             // "/srv/A": on Linux, the case is significant
+pathKey("/srv/A/", "linux");            // "/srv/A": on Linux, the case is significant
 nameKey("DB. ");                        // "db": the name that Windows opens
 pathKeys("Products\\Ideas./I1");        // ["products", "ideas", "i1"]
 ```
+
+`pathKey` removes the separators at the end, and the long-path prefix of Windows. Two normal absolute paths that are the same for `samePath` have one key. The function does not resolve `.`, `..` or a double separator, so use `resolve` first.
 
 A guard that refuses a name compares `nameKey` on each platform. The segments `.` and `..` give an empty key. The function does not know the short names and the streams of Windows.
 
@@ -49,7 +54,8 @@ else console.error(result.error.kind, result.error.message);
 - The reader copies a stored entry (method 0) and inflates a deflated entry (method 8). It checks the CRC-32 and the size of each entry.
 - The reader does not throw on bad input. It gives an error with a kind, for example `truncated`, `crc` or `limit`.
 - Limits stop a zip bomb: the size of one entry, the size of the archive and the count of entries. The defaults are 256 MiB, 1 GiB and 65,535.
-- The reader refuses ZIP64, archives on more than one disk, encrypted entries and the other methods.
+- The reader reads ZIP64 records. It refuses ZIP64 records that are missing or that do not agree with the other records.
+- The reader refuses archives on more than one disk, encrypted entries and the other methods.
 - Each entry has a `kind` (`file`, `directory`, `symlink` or `other`) and a `mode`: the permission bits, or `null`. The bytes of a symbolic link are its target, which is also in `linkTarget`.
 - The reader gives folder entries only with `{ folders: true }`.
 - The reader refuses an archive when its central directory has other bytes than its counted records. Other programs can extract entries from such bytes.
@@ -82,6 +88,29 @@ else {
 - A `break` stops the inflater and releases it. Each loop over `chunks` starts a new stream.
 - The limit of the entry stops a zip bomb. The default limits are 2 GiB and 65,535 entries.
 
+An archive that is too large for memory can stay in its file. `zipFileSource` gives the source of an open file. `listZipEntriesFrom` and `streamZipEntryFrom` read only the parts that they need.
+
+```ts
+import { open } from "node:fs/promises";
+import { listZipEntriesFrom, streamZipEntryFrom, zipFileSource } from "@mark1russell7/files/archive";
+
+const file = await open("feed.zip");
+try {
+  const source = await zipFileSource(file);
+  const list = await listZipEntriesFrom(source);
+  const entry = list.ok ? list.entries.find(({ name }) => name === "stops.txt") : undefined;
+  const stream = entry && (await streamZipEntryFrom(source, entry));
+  if (stream?.ok) for await (const chunk of stream.chunks) handle(chunk);
+} finally {
+  await file.close();
+}
+```
+
+- Another source is an object with a `size` and a function `read(offset, length)`. For example, it can read ranges over HTTP.
+- `streamZipEntryFrom` takes an entry of the list, so it does not read the central directory again.
+- An error of the source, for example `EIO`, comes to the caller with no change. A source that gives too few bytes is the kind `truncated`.
+- The source does not close the file. Close it after the last stream ends.
+
 `writeZipEntries` writes a ZIP archive of entries. Each entry has a name, its bytes, an optional time of change and the method 8 (deflate) or 0 (stored). It can also have a kind and a mode.
 
 ```ts
@@ -93,7 +122,28 @@ const again = readZipEntries(bytes);
 
 - The writer gives the same bytes for the same entries with the same version of zlib.
 - The writer writes the time in an extended timestamp field, thus the reader gives it to the second.
-- The writer throws a `RangeError` for an archive that needs ZIP64: more than 65,535 entries or more than 4 GiB.
+- The writer adds ZIP64 records when the archive needs them: 65,535 entries or more, or 4 GiB or more. With `{ zip64: "always" }`, it adds them to each archive.
+- The reader has a limit of 65,535 entries by default. Set the limit `entries` to read an archive with more.
+
+`writeZipChunks` gives the archive as chunks. The bytes of an entry can be a stream, so the memory does not hold a full entry or the archive.
+
+```ts
+import { createReadStream } from "node:fs";
+import { writeZipChunks } from "@mark1russell7/files/archive";
+import { writeFileAtomic } from "@mark1russell7/files/atomic";
+
+async function* entries() {
+  for (const name of ["data.db", "notes.txt"]) yield { name, bytes: createReadStream(name) };
+}
+await writeFileAtomic("backup.zip", writeZipChunks(entries()));
+```
+
+- The entries can also be an array. A generator opens each file only when the writer gets to it, and an array of read streams opens all the files at once.
+- Put streams that are already open in an array. The writer does not see the streams of another iterable, for example of a `Map`, before their turn.
+- The bytes of an entry can also be a `Uint8Array`.
+- The sizes and the CRC-32 of a stream are in a ZIP64 descriptor after its data, because the writer does not know them before.
+- An error of a stream ends the loop with that error, also when a file does not open. The writer then stops the other streams. `writeFileAtomic` then leaves no new file.
+- `crc32` gives the CRC-32 of bytes.
 
 ## The list of a tar archive
 
@@ -252,18 +302,20 @@ The class writes no telemetry. Give the numbers of `counts` to your own metrics.
 The entry `@mark1russell7/files/atomic` replaces a file in one step. A reader sees the old file or the whole new file. It does not see a part.
 
 ```ts
-import { renameWithRetry, writeFileAtomic, writeFileAtomicSync } from "@mark1russell7/files/atomic";
+import { renameWithRetry, retryWhileLocked, writeFileAtomic, writeFileAtomicSync } from "@mark1russell7/files/atomic";
 
 await writeFileAtomic("state.json", text);                  // a temporary file, a flush, then a rename
 await writeFileAtomic("key.pem", secret, { mode: 0o600 });  // no other user can read the temporary file
 await writeFileAtomic("copy.bin", chunks);                  // an async iterable of bytes
 writeFileAtomicSync("state.json", text, { fsync: false });  // no flush: faster, but a power loss can lose the write
 await renameWithRetry("next.log", "old.log");               // the rename alone, with the same retry
+await retryWhileLocked(() => unlink("old.log"));            // another operation, with the same retry
 ```
 
 - The temporary file is in the folder of the target, so the rename stays in one file system. The folder must exist.
-- On Windows, the rename gives `EPERM`, `EACCES` or `EBUSY` while another program has the target open. The functions try again for 2 seconds.
-- `renameRetryMs` sets this time. The default is 0 on the other platforms.
+- On Windows, an operation gives `EPERM`, `EACCES` or `EBUSY` while another program has the file open. The functions try again for 2 seconds.
+- The retry is for each step of a write that such a lock can stop. These steps are the look at the old file, the new temporary file, the rename and the removal. The steps share the 2 seconds.
+- `renameRetryMs` sets this time, and `retryMs` sets it for `retryWhileLocked`. The default is 0 on the other platforms.
 - After a failure, for example a full disk, the function removes the temporary file and throws the error. The target keeps its old bytes.
 - One failure comes after the rename: the flush of the folder on Linux and macOS. The function throws its error, and the target has the new bytes.
 - A process that stops in the middle leaves the target whole. Its temporary file `.<name>.<16 hex digits>.tmp` stays in the folder.
@@ -376,6 +428,17 @@ entries[0]; // { path: "/work/src", kind: "directory" }
 
 The walk reads only the folders that a pattern needs. For `*.json` it reads the root and no other folder. With more than one pattern, it reads each folder one time.
 
+The option `skipFolder` decides with the path of a folder, when a name in `skip` is not sufficient. The walk does not enter a folder for which it gives `true`. The function `walk` has this option too.
+
+```ts
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { findFiles } from "@mark1russell7/files";
+
+// The files of a repository without the repositories inside it
+findFiles({ root: "/work", include: ["**/*.ts"], skipFolder: (path) => existsSync(join(path, ".git")) });
+```
+
 `findFilesAsync` and `findEntriesAsync` give the same results with `node:fs/promises`. Use them in a server: the walk does not block the event loop.
 
 ```ts
@@ -396,7 +459,7 @@ leftOut; // [{ path: "/work/current", reason: "link", kind: "symlink" }, { path:
 
 | Reason | The path |
 | --- | --- |
-| `skipped` | A folder whose name is in `skip` |
+| `skipped` | A folder whose name is in `skip`, or for which `skipFolder` gives `true` |
 | `ignored` | A path that an ignore pattern matches, or that `exclude` of `walk` has |
 | `link` | A link that `findFiles` does not give, or a link to a folder that the pattern does not match |
 | `kind` | A socket, a device, a folder that a pattern of `findFiles` names, or a file in the place of a folder |
