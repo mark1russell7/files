@@ -35,6 +35,13 @@ describe("an ignore pattern that names a folder", () => {
     expect(names((await findEntriesAsync({ root, ...options })).map((entry) => entry.path))).toEqual(expected);
   });
 
+  it.each(["a/gen/", "**/gen/", "a/gen/*"])("leaves out the folder, and not a file with the same name: %s", async (ignore) => {
+    writeFileSync(join(root, "b/gen"), "");
+    const files = ["a/x.ts", "b/gen", "b/z.ts"];
+    expect(names(findFiles({ root, include: ["**"], ignore: [ignore] }))).toEqual(files);
+    expect(names(await findFilesAsync({ root, include: ["**"], ignore: [ignore] }))).toEqual(files);
+  });
+
   it("leaves out the folder that the include pattern names", () => {
     expect(names(findEntries({ root, include: ["a/**"] }).map((entry) => entry.path))).toContain("a");
     expect(names(findEntries({ root, include: ["a/**"], ignore: ["a"] }).map((entry) => entry.path))).not.toContain("a");

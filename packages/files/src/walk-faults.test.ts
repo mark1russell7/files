@@ -5,7 +5,7 @@
  */
 
 import type * as fsSync from "node:fs";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative, sep } from "node:path";
@@ -26,6 +26,11 @@ vi.mock("node:fs", async (importOriginal) => {
       if (error) throw error;
       return actual.readdirSync(path, options);
     },
+    statSync: (path: string, options: { throwIfNoEntry: false }) => {
+      const error = faults.get(`stat ${path.split(/[/\\]/).at(-1)}`);
+      if (error) throw error;
+      return actual.statSync(path, options);
+    },
   };
 });
 
@@ -38,7 +43,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       if (error) throw error;
       return call(...(args as unknown as never[]));
     };
-  return { ...actual, readdir: failing("readdir", actual.readdir as never), lstat: failing("lstat", actual.lstat as never) };
+  return { ...actual, readdir: failing("readdir", actual.readdir as never), lstat: failing("lstat", actual.lstat as never), stat: failing("stat", actual.stat as never) };
 });
 
 const fault = (code: string): Error => Object.assign(new Error(`${code}: a fault of the test`), { code });
@@ -104,6 +109,15 @@ describe.each(forms)("%s", (_name, find) => {
     const leftOut: string[] = [];
     expect(await files({ onLeftOut: (one) => leftOut.push(line(one)) })).toEqual([]);
     expect(leftOut).toEqual(["unreadable  EACCES"]);
+  });
+
+  it("reads the target of a link only for the list, so a refused target does not stop a walk with no list", async () => {
+    symlinkSync(join(root, "private"), join(root, "link"), "junction");
+    faults.set("stat link", fault("EACCES"));
+    const leftOut: string[] = [];
+    expect(await files({ onLeftOut: (one) => leftOut.push(line(one)) })).toEqual(["a.txt", "private/b.txt", "z/c.txt"]);
+    expect(leftOut).toEqual(["unreadable link EACCES"]);
+    expect(await files()).toEqual(["a.txt", "private/b.txt", "z/c.txt"]);
   });
 
   it("gives no entries for a folder that goes away during the walk", async () => {
