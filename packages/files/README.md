@@ -304,7 +304,7 @@ The functions read the characters in a loop, with no regular expression. A long 
 
 The functions do not read a query, a fragment, a percent escape or the segments `.` and `..`. `isUnderBase` compares the characters exactly, so `/Docs` is not under `/docs`. It examines a path, not a URL: `//host/docs` is not under `/docs`, but each text is under the root `/`.
 
-A test reads the module graph of each entry for a browser: `./url-path`, `./glob`, `./ignore`, `./mode`, `./path` and `./structure`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports these functions.
+A test reads the module graph of each entry for a browser: `./url-path`, `./glob`, `./ignore`, `./mode`, `./path` and `./structure`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports the functions of the first four. It does not export the names of `./path` and `./structure`.
 
 ## Paths as lists of steps
 
