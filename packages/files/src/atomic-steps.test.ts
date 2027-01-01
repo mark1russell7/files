@@ -4,6 +4,7 @@
  * one operation, and sets the order of the operations of two writers.
  */
 
+import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import type * as fsSync from "node:fs";
 import type * as fsPromises from "node:fs/promises";
@@ -350,7 +351,7 @@ describe.each(forms)("%s: a lock at each step", (_name, write) => {
     const path = join(folder, "data.txt");
     real.writeFileSync(path, "old");
     let now = 1000;
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
     const calls = { rename: 0, unlink: 0 };
     try {
       watch.before = (op) => {
@@ -487,7 +488,7 @@ describe.each(forms)("%s: a reader between each two operations", (_name, write) 
           else changed += 1;
         }
       }),
-      { numRuns: 200 },
+      { numRuns: 200, seed: seedOf("sees the old bytes or the new bytes") },
     );
     // The runs have the two results, so the law is not about an empty case
     expect(Math.min(changed, refused)).toBeGreaterThan(20);
@@ -517,7 +518,7 @@ describe("two writers of one file", () => {
         expect(real.readdirSync(root)).toEqual(["data.bin"]);
         if (!same(one, two)) winners.add(same(bytesOf(path), one) ? 0 : 1);
       }),
-      { numRuns: 100 },
+      { numRuns: 100, seed: seedOf("give the whole file of one of them in each order of their operations") },
     );
     expect(winners.size).toBe(2);
   }, 60_000);

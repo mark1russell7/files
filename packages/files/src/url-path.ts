@@ -11,6 +11,26 @@
 /** The character code of `/`. */
 const SLASH = 47;
 
+/** The character code of the space. The characters before it are control characters, for example a tab and a line break. */
+const SPACE = 32;
+
+/** The character code of `\`. */
+const BACKSLASH = 92;
+
+/**
+ * This function gives `path` with a percent escape for each `\`, space and control character before its first name. A URL parser drops
+ * such a space and each tab and line break, and it reads `\` as `/`. Thus `/\host` and `/<tab>/host` are references to another host.
+ */
+function withSafeStart(path: string): string {
+  let start = "";
+  for (let index = 0; index < path.length; index += 1) {
+    const code = path.charCodeAt(index);
+    if (code > SPACE && code !== SLASH && code !== BACKSLASH) return start === "" ? path : start + path.slice(index);
+    start += code === SLASH ? "/" : `%${code.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return start;
+}
+
 /** This function gives the index after the last character of `path` that is not a slash. It is 0 for slashes only. */
 function endOfName(path: string): number {
   let end = path.length;
@@ -65,8 +85,10 @@ export function withEndSlash(path: string): string {
  * - The result ends with one slash when the last part ends with a slash.
  * - The function ignores each empty part. A part of slashes only adds no name.
  * - The function keeps the slashes inside a part.
- * - A run of slashes at the start becomes one slash. Thus the result is not a reference to a different host, as
- *   `//host/path` is.
+ * - A run of slashes at the start becomes one slash. Before the first name, each `\`, space and control character gets its percent
+ *   escape. Thus the result is not a reference to a different host, as `//host/path` and `/\host/path` are.
+ * - A first part with no slash at its start can have a scheme, for example `https:` or `javascript:`. The function does not look for it,
+ *   so start the first part with a slash when a user gives a part.
  *
  * @example
  * ```ts
@@ -95,7 +117,7 @@ export function joinUrlPath(...parts: readonly string[]): string {
   }
   if (!seen) return "";
   if (names === "") return "/";
-  return `${lead ? "/" : ""}${names}${trail ? "/" : ""}`;
+  return withSafeStart(`${lead ? "/" : ""}${names}${trail ? "/" : ""}`);
 }
 
 /**
@@ -105,6 +127,8 @@ export function joinUrlPath(...parts: readonly string[]): string {
  * - The function ignores the slashes at the end of `base`. Thus `/docs` and `/docs/` are the same base.
  * - The empty base and a base of slashes only are the root. Each path is under the root.
  * - The function compares the characters exactly. It does not change the case, the percent escapes or a run of slashes.
+ * - The function does not resolve `.` and `..`. Thus `/docs/../admin` is under `/docs`. Give it the `pathname` of `new URL(path, origin)`
+ *   when the path comes from a user.
  *
  * @example
  * ```ts

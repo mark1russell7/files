@@ -1,3 +1,4 @@
+import { seedOf } from "@mark1russell7/rigor-generators";
 import { deflateRawSync } from "node:zlib";
 
 import fc from "fast-check";
@@ -159,6 +160,7 @@ describe("readZipEntries", () => {
         expect(result.entries.map((entry) => entry.name)).toEqual(input.map((file) => file.name));
         result.entries.forEach((entry, index) => expect(Buffer.from(entry.bytes).equals(Buffer.from(input[index]!.bytes))).toBe(true));
       }),
+      { seed: seedOf("reads back each archive that the reference writer makes") },
     );
   });
 
@@ -174,13 +176,14 @@ describe("readZipEntries", () => {
         const changedResult = readZipEntries(changed);
         if (!changedResult.ok) expect(ARCHIVE_ERROR_KINDS).toContain(changedResult.error.kind);
       }),
+      { seed: seedOf("never throws") },
     );
   });
 
   it("never throws on random bytes", () => {
     fc.assert(fc.property(fc.uint8Array({ maxLength: 300 }), (bytes) => {
       expect(readZipEntries(bytes).ok).toBe(false);
-    }));
+    }), { seed: seedOf("never throws on random bytes") });
   });
 
   it("reads an archive that is a view into a larger buffer", () => {
@@ -335,15 +338,15 @@ describe("readZipEntries", () => {
 
 describe("writeZipEntries", () => {
   const entry = fc.record({
-    name: fc.string({ minLength: 1, maxLength: 40 }).filter((name) => !name.endsWith("/")),
+    name: fc.string({ minLength: 1, maxLength: 40 }).filter((name) => !name.endsWith("/") && !name.includes("\\")),
     bytes: fc.uint8Array({ maxLength: 2000 }),
     method: fc.constantFrom<0 | 8>(0, 8),
-    modified: fc.option(fc.integer({ min: 0, max: 0xffffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
+    modified: fc.option(fc.integer({ min: 0, max: 0x7fffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
   });
 
   it("writes an archive that readZipEntries reads back: each name, its bytes and its time to the second", () => {
     fc.assert(
-      fc.property(fc.array(entry, { maxLength: 8 }), (entries) => {
+      fc.property(fc.uniqueArray(entry, { maxLength: 8, selector: (each) => each.name }), (entries) => {
         const result = readZipEntries(writeZipEntries(entries));
         expect(result.ok).toBe(true);
         if (!result.ok) return;
@@ -353,6 +356,7 @@ describe("writeZipEntries", () => {
           expect(each.modified?.getTime() ?? null).toBe(entries[index]!.modified?.getTime() ?? null);
         });
       }),
+      { seed: seedOf("writes an archive that readZipEntries reads back") },
     );
   });
 
@@ -517,7 +521,7 @@ describe("streamZipEntry", () => {
           expect(bytes).toEqual(read.entries[index]!.bytes);
         }
       }),
-      { numRuns: 50 },
+      { numRuns: 50, seed: seedOf("gives the bytes of each entry of writeZipEntries") },
     );
   });
 
@@ -637,7 +641,7 @@ describe("streamZipEntry", () => {
           else if ("error" in result) expect(ARCHIVE_ERROR_KINDS).toContain(result.error);
         }
       }),
-      { numRuns: 100 },
+      { numRuns: 100, seed: seedOf("never throws at the start") },
     );
   });
 });

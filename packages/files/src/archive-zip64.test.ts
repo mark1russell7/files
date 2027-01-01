@@ -3,6 +3,7 @@
  * field that is not valid. A source with holes stands for an archive of many GiB, because no test can hold one.
  */
 
+import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
@@ -68,23 +69,24 @@ describe("the ZIP64 archives of other programs", () => {
 });
 
 const entry = fc.record<ZipWriteEntry>({
-  name: fc.string({ minLength: 1, maxLength: 12 }).filter((name) => !name.endsWith("/")),
+  name: fc.string({ minLength: 1, maxLength: 12 }).filter((name) => !name.endsWith("/") && !name.includes("\\")),
   bytes: fc.uint8Array({ maxLength: 300 }),
   method: fc.constantFrom<0 | 8>(0, 8),
   mode: fc.option(fc.integer({ min: 0, max: 0o7777 }), { nil: null }),
-  modified: fc.option(fc.integer({ min: 0, max: 0xffffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
+  modified: fc.option(fc.integer({ min: 0, max: 0x7fffffff }).map((seconds) => new Date(seconds * 1000)), { nil: null }),
 });
 
 describe("the option zip64", () => {
   it("gives an archive with ZIP64 records that reads back as the archive without them", () => {
     fc.assert(
-      fc.property(fc.array(entry, { maxLength: 6 }), (entries) => {
+      fc.property(fc.uniqueArray(entry, { maxLength: 6, selector: (each) => each.name }), (entries) => {
         const wide = writeZipEntries(entries, { zip64: "always" });
         expect(readZipEntries(wide)).toEqual(readZipEntries(writeZipEntries(entries)));
         const end = viewOf(wide).byteLength - 22;
         expect(viewOf(wide).getUint32(end - 20, true)).toBe(0x07064b50);
         expect([viewOf(wide).getUint16(end + 10, true), viewOf(wide).getUint32(end + 12, true), viewOf(wide).getUint32(end + 16, true)]).toEqual([0xffff, 0xffffffff, 0xffffffff]);
       }),
+      { seed: seedOf("gives an archive with ZIP64 records that reads back as the archive without them") },
     );
   });
 
@@ -101,7 +103,7 @@ describe("the option zip64", () => {
   });
 
   it("reads 65,535 entries of a program that writes no ZIP64 record for them", () => {
-    const archive = writeZipEntries(Array.from({ length: 0xffff }, () => ({ name: "a", bytes: new Uint8Array(0), method: 0 as const })));
+    const archive = writeZipEntries(Array.from({ length: 0xffff }, (_, index) => ({ name: index.toString(36), bytes: new Uint8Array(0), method: 0 as const })));
     const end = archive.length - 22;
     const start = Number(viewOf(archive).getBigUint64(end - 20 - 56 + 48, true));
     const classic = new Uint8Array(Buffer.concat([archive.subarray(0, end - 76), archive.subarray(end)]));
@@ -262,7 +264,7 @@ describe("a ZIP64 record that is not valid", () => {
         expect(await listZipEntriesFrom(sourceWithHoles([{ at: 0, bytes: copy }]))).toEqual(list);
         readZipEntries(copy);
       }),
-      { numRuns: 500 },
+      { numRuns: 500, seed: seedOf("gives a result and no throw after a change of bytes") },
     );
   });
 });

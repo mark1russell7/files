@@ -11,13 +11,20 @@ import { findEntries, findEntriesAsync, findFiles, findFilesAsync, type FindOpti
 /** The folders that the walks read, in their sequence. */
 const reads = vi.hoisted((): string[] => []);
 
+/** The count of async reads that run, and the most of them at one time. */
+const flight = vi.hoisted(() => ({ now: 0, most: 0 }));
+
 vi.mock("node:fs", async (load) => {
   const real = await load<typeof import("node:fs")>();
   return { ...real, readdirSync: (...args: Parameters<typeof real.readdirSync>) => (reads.push(String(args[0])), real.readdirSync(...args)) };
 });
 vi.mock("node:fs/promises", async (load) => {
   const real = await load<typeof import("node:fs/promises")>();
-  return { ...real, readdir: (...args: Parameters<typeof real.readdir>) => (reads.push(String(args[0])), real.readdir(...args)) };
+  return { ...real, readdir: (...args: Parameters<typeof real.readdir>) => {
+      reads.push(String(args[0]));
+      flight.most = Math.max(flight.most, ++flight.now);
+      return real.readdir(...args).finally(() => void (flight.now -= 1));
+    } };
 });
 
 const FILES = ["a.json", "x.ts", "src/a.ts", "src/b.json", "src/lib/a.ts", "src/lib/deep/b.ts", "test/a.ts", "test/lib/a.ts", ".conf/a.json", "src/.hid/a.ts", "src/.hid/lib/a.ts"];
@@ -47,6 +54,14 @@ async function readsOf(options: Omit<FindOptions, "root">): Promise<string[]> {
   for (const list of lists) expect(list).toEqual(lists[0]);
   return lists[0]!;
 }
+
+describe("the async walks", () => {
+  it.each([["findFilesAsync", findFilesAsync], ["findEntriesAsync", findEntriesAsync]])("%s reads the folders of one folder at the same time", async (_name, walk) => {
+    flight.most = 0;
+    await walk({ root, include: ["**/*.ts"] });
+    expect(flight.most).toBeGreaterThanOrEqual(3);
+  });
+});
 
 describe("the folders that a walk reads", () => {
   it.each<[string, string[]]>([

@@ -11,6 +11,10 @@
 import { pipeline } from "node:stream";
 import { createGunzip } from "node:zlib";
 
+import type { AbortOptions } from "./abort.ts";
+import { limitOf } from "./limits.ts";
+import { isStream, WaitingStreams } from "./waiting-streams.ts";
+
 /**
  * The kind of a tar entry. `other` is a device, a FIFO, a sparse file, the label of a volume or a type that the reader
  * does not know. Many tar programs extract an unknown type as a file.
@@ -22,7 +26,7 @@ export interface TarEntryInfo {
   /** The path as the archive has it. It can be absolute or have `..`. Join it to a folder only after a check of the entries with `findEscapes`. */
   readonly name: string;
   readonly kind: TarEntryKind;
-  /** The size of the body. */
+  /** The size of the body. For a sparse file, it is the size of the extracted file, with its holes. */
   readonly size: number;
   /** The permission bits, or `null` when the header has no valid mode. */
   readonly mode: number | null;
@@ -32,14 +36,14 @@ export interface TarEntryInfo {
   readonly linkTarget: string | null;
 }
 
-/** The limits of one list. */
+/** The limits of one list. A limit that is less than 0 or not a number is a `RangeError`. */
 export interface TarLimits {
   /**
    * The largest count of entries. The default is `DEFAULT_TAR_LIMITS.entries`. It also limits the headers that are not
    * entries: the reader reads at most four headers for each permitted entry, and 1,024 more.
    */
   readonly entries?: number | undefined;
-  /** The largest sum of the sizes of all entries. The default is `DEFAULT_TAR_LIMITS.totalBytes`. */
+  /** The largest sum of the sizes of all entries. A sparse file counts with the larger one of its body and its extracted file. The default is `DEFAULT_TAR_LIMITS.totalBytes`. */
   readonly totalBytes?: number | undefined;
 }
 
@@ -54,8 +58,9 @@ export const DEFAULT_TAR_LIMITS: { readonly entries: number; readonly totalBytes
  *
  * - `not-tar`: the bytes do not start with a tar header, and they are not an archive with no entries.
  * - `truncated`: the bytes end in the body of an entry or in the gzip data.
- * - `bad-record`: a header is damaged, or tar programs read it in different ways.
- * - `limit`: the archive has more entries, more headers or more bytes than a limit, or an extended header of more than 1 MiB.
+ * - `bad-record`: a header is damaged, tar programs read it in different ways, or a name is not valid UTF-8.
+ * - `limit`: the archive has more entries, more headers or more bytes than a limit. An extended header of more than 1 MiB or
+ *   16,384 records has this kind too. An archive of more than 1 MiB of zeros also has it.
  * - `gunzip`: the gzip data is not valid.
  */
 export const TAR_ERROR_KINDS = ["not-tar", "truncated", "bad-record", "limit", "gunzip"] as const;
@@ -80,6 +85,9 @@ const BLOCK = 512;
 const MAX_META_BYTES = 1024 * 1024;
 /** The most zero bytes of an archive with no entries. GNU tar writes 10,240. */
 const MAX_EMPTY_BYTES = 1024 * 1024;
+
+/** The most records of a PAX header. Real headers have less than 100, and small records are the most costly ones to read. */
+const MAX_PAX_RECORDS = 16_384;
 
 /** The headers for one entry: a PAX header, two GNU long names and the header of the entry. */
 const HEADERS_PER_ENTRY = 4;
@@ -108,12 +116,27 @@ const KINDS: ReadonlyMap<string, TarEntryKind> = new Map<string, TarEntryKind>([
 const NO_BODY = new Set(["1", "2", "3", "4", "6", "V"]);
 const META = new Set(["x", "X", "g", "L", "K"]);
 
-const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+const loose = new TextDecoder("utf-8", { ignoreBOM: true });
+const strict = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
 
-/** This function gives the text of a field up to its first zero byte. */
-function text(bytes: Uint8Array): string {
+/** This function gives the bytes of a field up to its first zero byte. */
+function untilZero(bytes: Uint8Array): Uint8Array {
   const end = bytes.indexOf(0);
-  return utf8.decode(end < 0 ? bytes : bytes.subarray(0, end));
+  return end < 0 ? bytes : bytes.subarray(0, end);
+}
+
+/** This function gives the text of a field that is not a name of an entry. */
+function text(bytes: Uint8Array): string {
+  return loose.decode(untilZero(bytes));
+}
+
+/** This function gives a name or a target. With a replacement character for each wrong byte, two names of the archive can become one. */
+function nameOf(bytes: Uint8Array): string {
+  try {
+    return strict.decode(untilZero(bytes));
+  } catch {
+    throw new Refusal("bad-record", "A name is not valid UTF-8.", text(bytes));
+  }
 }
 
 /** This function gives each byte of a field as one character, for the fields that are ASCII. */
@@ -160,31 +183,54 @@ interface Pax {
   size?: number;
   modified?: Date;
   sparse?: boolean;
+  /** The name of a sparse file. The path of its header is a name that the writer made up, for a program that does not know sparse files. */
+  sparseName?: string;
+  /** The size of a sparse file with its holes. */
+  sparseSize?: number;
+}
+
+/** This function gives a size of a PAX header. A size that programs can read in two ways can hide the next header. */
+function paxSize(value: string): number {
+  const size = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(size)) throw new Refusal("bad-record", "A PAX header has a size that is not valid.");
+  return size;
+}
+
+/** This function sets the field of `pax` for one record. It ignores a key that the list does not use. */
+function setPax(pax: Pax, key: string, value: Uint8Array): void {
+  if (key === "path" || key === "linkpath") pax[key] = nameOf(value);
+  else if (key === "size") pax.size = paxSize(loose.decode(value));
+  else if (key === "mtime") {
+    // The function `Number` also reads an empty text and `0x10`. Such a time does not replace the time of the header
+    const seconds = text(value);
+    const modified = /^-?\d+(?:\.\d+)?$/.test(seconds) ? dateOf(Number(seconds)) : undefined;
+    if (modified !== undefined) pax.modified = modified;
+  } else if (key.startsWith("GNU.sparse.")) {
+    pax.sparse = true;
+    if (key === "GNU.sparse.name") pax.sparseName = nameOf(value);
+    else if (key === "GNU.sparse.realsize" || key === "GNU.sparse.size") pax.sparseSize = paxSize(loose.decode(value));
+  }
 }
 
 /** This function reads the records of a PAX header: `<length> <key>=<value>\n`. A record that is not valid can hide a size. */
 function readPax(bytes: Uint8Array): Pax {
   const pax: Pax = {};
+  let records = 0;
   for (let at = 0; at < bytes.length && bytes[at] !== 0; ) {
+    if (++records > MAX_PAX_RECORDS) throw new Refusal("limit", `A PAX header has more than ${MAX_PAX_RECORDS} records.`);
+    let start = at;
+    let length = 0;
     // The digits of a length that fits in 1 MiB, with a margin for zeros at the start
-    const length = /^([0-9]+) (?![ \t])/.exec(ascii(bytes.subarray(at, at + 32)))?.[1];
-    const end = at + Number(length);
-    const start = at + (length?.length ?? 0) + 1;
-    if (length === undefined || end <= start || end > bytes.length || bytes[end - 1] !== 0x0a) throw new Refusal("bad-record", "A PAX header has a record that is not valid.");
-    const record = utf8.decode(bytes.subarray(start, end - 1));
-    const equals = record.indexOf("=");
-    if (equals < 0) throw new Refusal("bad-record", "A PAX header has a record with no value.");
-    const key = record.slice(0, equals);
-    const whole = record.slice(equals + 1);
-    const value = whole.split("\0", 1)[0]!;
-    if (key === "path" || key === "linkpath") pax[key] = value;
-    else if (key === "size") {
-      if (!/^\d+$/.test(whole) || !Number.isSafeInteger(Number(whole))) throw new Refusal("bad-record", "A PAX header has a size that is not valid.");
-      pax.size = Number(whole);
-    } else if (key === "mtime") {
-      const modified = dateOf(Number(value));
-      if (modified !== undefined) pax.modified = modified;
-    } else if (key.startsWith("GNU.sparse.")) pax.sparse = true;
+    for (let digit = bytes[start]! - 0x30; digit >= 0 && digit <= 9 && start < at + 31; digit = bytes[++start]! - 0x30) length = length * 10 + digit;
+    const end = at + length;
+    const valid = start > at && bytes[start] === 0x20 && bytes[start + 1] !== 0x20 && bytes[start + 1] !== 0x09;
+    start++;
+    if (!valid || end <= start || end > bytes.length || bytes[end - 1] !== 0x0a) throw new Refusal("bad-record", "A PAX header has a record that is not valid.");
+    const equals = bytes.indexOf(0x3d, start);
+    if (equals < 0 || equals >= end - 1) throw new Refusal("bad-record", "A PAX header has a record with no value.");
+    // Each key that the list uses has 4 to 32 bytes. The others need no text
+    const size = equals - start;
+    if (size >= 4 && size <= 32) setPax(pax, ascii(bytes.subarray(start, equals)), bytes.subarray(equals + 1, end - 1));
     at = end;
   }
   return pax;
@@ -239,12 +285,16 @@ class Blocks {
   }
 }
 
-/** This function tells if each byte of `head` and of the rest of the source is zero, up to `MAX_EMPTY_BYTES`. */
+/**
+ * This function tells if each byte of `head` and of the rest of the source is zero.
+ * It throws a `Refusal` for more than `MAX_EMPTY_BYTES` of zeros, because such a source can have no end.
+ */
 async function isEmpty(head: Uint8Array, blocks: Blocks): Promise<boolean> {
   let bytes = 0;
   for (let part = head; part.length > 0; part = await blocks.read(BLOCK)) {
     bytes += part.length;
-    if (bytes > MAX_EMPTY_BYTES || part.some((byte) => byte !== 0)) return false;
+    if (part.some((byte) => byte !== 0)) return false;
+    if (bytes > MAX_EMPTY_BYTES) throw new Refusal("limit", `The bytes start with more than ${MAX_EMPTY_BYTES} bytes of zeros.`);
   }
   return bytes > 0;
 }
@@ -295,12 +345,12 @@ interface Pending {
 
 /** This function reads the body of an extended header into `pending`, or gives the new global fields. */
 function applyMeta(type: string, body: Uint8Array, pending: Pending, global: Pax): Pax {
-  if (type === "L") pending.longPath = text(body);
-  else if (type === "K") pending.longLink = text(body);
+  if (type === "L") pending.longPath = nameOf(body);
+  else if (type === "K") pending.longLink = nameOf(body);
   else {
     const pax = readPax(body);
     if (type === "g") {
-      if (pax.size !== undefined || pax.path !== undefined || pax.linkpath !== undefined) {
+      if ([pax.size, pax.path, pax.linkpath, pax.sparseName, pax.sparseSize].some((field) => field !== undefined)) {
         throw new Refusal("bad-record", "A global PAX header sets a size or a path. Tar programs do not agree on it.");
       }
       return { ...global, ...pax };
@@ -345,23 +395,26 @@ async function readHeaders(blocks: Blocks, limits: { readonly entries: number; r
 
     const magic = ascii(block.subarray(257, 265));
     const gnu = magic === "ustar  \0";
-    if (block[345] !== 0 && magic.startsWith("ustar") && magic[5] !== "\0" && !gnu) throw new Refusal("bad-record", "A header has a path prefix and an unknown magic.");
+    const posix = magic.startsWith("ustar\0");
+    // Python adds a prefix to the name for each magic, and other programs only for the magic of ustar
+    if (!posix && !gnu && block.subarray(345, 500).some((byte) => byte !== 0)) throw new Refusal("bad-record", "A header has a path prefix and an unknown magic.");
 
     let type = block[156] === 0 ? "0" : ascii(block.subarray(156, 157));
     const meta = META.has(type);
     // An extended header describes the next entry, and not another extended header before that entry
     const { pax = {}, longPath, longLink } = meta ? {} : pending;
-    const field = text(block.subarray(0, 100));
-    let name = pax.path ?? longPath ?? field;
-    if (pax.path === undefined && longPath === undefined && magic.startsWith("ustar\0")) {
-      const prefix = text(block.subarray(345, block[475] === 0 ? 475 : 500));
+    // The field of the header can have a long name with a cut in the middle of a character, so the list reads it only when it is the name
+    const field = pax.path ?? longPath ?? (meta ? text : nameOf)(block.subarray(0, 100));
+    let name = field;
+    if (pax.path === undefined && longPath === undefined && posix) {
+      const prefix = (meta ? text : nameOf)(block.subarray(345, block[475] === 0 ? 475 : 500));
       if (prefix !== "") name = `${prefix}/${field}`;
     }
     const size = type === "5" ? 0 : (pax.size ?? sizeOf(block.subarray(124, 136)));
     if (size === undefined) throw new Refusal("bad-record", "A header has a size that is not valid.", name);
     if (type === "5" && (pax.size ?? 0) !== 0) throw new Refusal("bad-record", "A folder has a size in its PAX header. Tar programs do not agree on it.", name);
     // Old tar programs marked a folder only with the slash at the end
-    if (type === "0" && (pax.path ?? longPath ?? field).endsWith("/")) type = "5";
+    if (type === "0" && field.endsWith("/")) type = "5";
     if (size !== 0 && (NO_BODY.has(type) || (!meta && type !== "D" && name.endsWith("/")))) {
       throw new Refusal("bad-record", "An entry of a kind with no body has a size. Tar programs do not agree on it.", name);
     }
@@ -370,7 +423,11 @@ async function readHeaders(blocks: Blocks, limits: { readonly entries: number; r
       if (sparse ? !gnu || !extentsUsed(block, 386, 4) : gnu && block[386] !== 0) throw new Refusal("bad-record", "A header has a GNU sparse extension that is not valid.", name);
       if (sparse) await skipExtents(blocks, headers, name);
     }
-    total += size;
+    // Only a file can have holes. The old format of GNU tar has the size with the holes in the header
+    const real = type === "S" && gnu ? sizeOf(block.subarray(483, 495)) : KINDS.get(type) === "file" ? pax.sparseSize : 0;
+    if (real === undefined && type === "S") throw new Refusal("bad-record", "A sparse file has a size that is not valid.", name);
+    const extracted = Math.max(size, real ?? 0);
+    total += extracted;
     if (total > limits.totalBytes) throw new Refusal("limit", `The entries have more than the limit of ${limits.totalBytes} bytes.`, name);
 
     if (meta) {
@@ -387,14 +444,15 @@ async function readHeaders(blocks: Blocks, limits: { readonly entries: number; r
 
     if (name === "") throw new Refusal("bad-record", "A header has no name.");
     const link = type === "1" || type === "2";
-    const linkTarget = link ? (pax.linkpath ?? longLink ?? text(block.subarray(157, 257))) : null;
+    const linkTarget = link ? (pax.linkpath ?? longLink ?? nameOf(block.subarray(157, 257))) : null;
     if (linkTarget === "") throw new Refusal("bad-record", "A link has no target.", name);
     const kind = KINDS.get(type) ?? "other";
     if (found.length >= limits.entries) throw new Refusal("limit", `The archive has more entries than the limit of ${limits.entries}.`);
     const mode = octalField(block.subarray(100, 108));
     const modified = pax.modified ?? global.modified ?? dateOf(octalField(block.subarray(136, 148)));
     const sparse = kind === "file" && (pax.sparse === true || global.sparse === true);
-    found.push({ name, kind: sparse ? "other" : kind, size, mode: mode === undefined ? null : mode & 0o7777, modified: modified ?? null, linkTarget });
+    if (sparse && pax.sparseName === "") throw new Refusal("bad-record", "A sparse file has no name.");
+    found.push({ name: sparse ? (pax.sparseName ?? name) : name, kind: sparse ? "other" : kind, size: extracted, mode: mode === undefined ? null : mode & 0o7777, modified: modified ?? null, linkTarget });
     if (!(await blocks.skip(size + padding(size)))) throw new Refusal("truncated", "The bytes end in the body of an entry.", name);
   }
 }
@@ -415,9 +473,13 @@ async function skipExtents(blocks: Blocks, headers: HeaderCount, name: string): 
   }
 }
 
-/** This generator gives the chunks of `source`. A return closes the source. */
-async function* chunksOf(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): AsyncGenerator<Uint8Array, void, undefined> {
-  yield* source;
+/** This generator gives the chunks of `source`, up to an abort of the signal. A return closes the source. */
+async function* chunksOf(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, signal: AbortSignal | undefined): AsyncGenerator<Uint8Array, void, undefined> {
+  signal?.throwIfAborted();
+  for await (const chunk of source) {
+    signal?.throwIfAborted();
+    yield chunk;
+  }
 }
 
 /** This generator gives the chunks of `head`, and then the rest of `source`. It closes the source at the end. */
@@ -461,20 +523,33 @@ function gunzipRefusal(error: unknown): Refusal | undefined {
  * - The function reads the source only up to the end mark of the archive, or up to the header over a limit. It then
  *   closes the source.
  * - It gives folders, links and special files too. An archive with only zero bytes is an archive with no entries.
+ * - It gives a sparse file with the name and the size that GNU tar and Python extract, and not with the name of its header.
  * - It gives an entry with the kind `other` for each type that it does not know, and for the label of a volume. Some tar
  *   programs extract such an entry as a file.
  * - An error of the source itself, for example a missing file, rejects the promise.
+ * - An abort of `limits.signal` stops the list and closes the source. It destroys a Node stream at once. Another iterable stops after its
+ *   next chunk. The promise rejects with the reason of the signal.
  */
-export async function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits: TarLimits = {}): Promise<TarListResult> {
-  const all = { entries: limits.entries ?? DEFAULT_TAR_LIMITS.entries, totalBytes: limits.totalBytes ?? DEFAULT_TAR_LIMITS.totalBytes };
-  const bytes = await tarBytes(chunksOf(source));
+export async function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits: TarLimits & AbortOptions = {}): Promise<TarListResult> {
+  const all = { entries: limitOf("entries", limits.entries, DEFAULT_TAR_LIMITS.entries), totalBytes: limitOf("totalBytes", limits.totalBytes, DEFAULT_TAR_LIMITS.totalBytes) };
+  const { signal } = limits;
+  const waiting = new WaitingStreams();
+  // After an abort, the list does not start, and it must also stop a stream with no read yet
+  if (isStream(source)) waiting.add(source);
+  const stop = (): void => void waiting.release();
+  signal?.addEventListener("abort", stop, { once: true });
+  let bytes: AsyncIterator<Uint8Array> | undefined;
   try {
+    bytes = await tarBytes(chunksOf(isStream(source) ? waiting.read(source) : source, signal));
     return { ok: true, entries: await readHeaders(new Blocks(bytes), all) };
   } catch (error) {
+    signal?.throwIfAborted();
     const refusal = error instanceof Refusal ? error : gunzipRefusal(error);
     if (refusal === undefined) throw error;
     return { ok: false, error: refusal.error };
   } finally {
-    await bytes.return?.();
+    signal?.removeEventListener("abort", stop);
+    await bytes?.return?.();
+    await waiting.release();
   }
 }

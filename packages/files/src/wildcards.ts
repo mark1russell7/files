@@ -41,3 +41,37 @@ export function starred(names: GroupNames, repeat: string, texts: readonly strin
   const [first = "", ...rest] = texts;
   return first + rest.map((text, index) => (index === rest.length - 1 ? `${repeat}*${text}` : nearest(names, repeat, text))).join("");
 }
+
+/**
+ * This function gives the index of the `]` that closes the set at `open`, or -1 when the set has no end. A `]` that is the first character
+ * of the set is one of its characters, as in `[]a]` and `[!]a]`.
+ */
+export function setEnd(pattern: string, open: number): number {
+  const first = pattern[open + 1];
+  return pattern.indexOf("]", open + (first === "!" || first === "^" ? 3 : 2));
+}
+
+/**
+ * This function gives the source of the set from `open` to its end at `close`. A range with its ends in the wrong order has only its first
+ * character, as in git. Without this rule, the engine refuses the expression, or a range takes other characters than the pattern says.
+ */
+export function setSource(pattern: string, open: number, close: number): string {
+  const negate = pattern[open + 1] === "!" || pattern[open + 1] === "^";
+  // The glob compiler uses the flag `u`, so one character is one code point
+  const members = Array.from(pattern.slice(open + (negate ? 2 : 1), close));
+  let chars = "";
+  for (let at = 0; at < members.length; at += 1) {
+    const from = members[at]!;
+    chars += escapeMember(from);
+    if (members[at + 1] !== "-" || at + 2 >= members.length) continue;
+    const to = members[at + 2]!;
+    if (from.codePointAt(0)! <= to.codePointAt(0)!) chars += `-${escapeMember(to)}`;
+    at += 2;
+  }
+  return `[${negate ? "^" : ""}${chars}]`;
+}
+
+/** This function escapes one character of a set. */
+function escapeMember(char: string): string {
+  return /[\]\\^-]/.test(char) ? `\\${char}` : char;
+}

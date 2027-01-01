@@ -8,7 +8,7 @@
  * 3. `patternSource` and `folderSource` join the segments.
  */
 
-import { GroupNames, nearest, starred } from "./wildcards.ts";
+import { GroupNames, nearest, setEnd, setSource, starred } from "./wildcards.ts";
 
 /** The options of the compiler, with each default filled in. */
 export interface SourceOptions {
@@ -19,12 +19,15 @@ export interface SourceOptions {
 /** The limit of the patterns that the groups of one glob give. Each group multiplies the count, so a short glob can ask for millions. */
 export const MAX_PATTERNS = 4096;
 
+/** The limit of the groups that are in one another. The time to expand them grows with the square of their count. */
+const MAX_DEPTH = 100;
+
 /** The characters of a regular expression that a glob character escapes. */
 const SPECIAL = new Set([..."\\^$.|+()[]{}"]);
 
 /** This function gives the pattern with `/` and with no leading `./`. */
 export function normalize(glob: string): string {
-  return glob.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
+  return glob.replaceAll("\\", "/").replace(/^(?:\.\/+)+/, "");
 }
 
 /** A group of a pattern: the index of its `{`, the index of its `}`, and its alternatives. */
@@ -34,13 +37,10 @@ interface Group {
   readonly alternatives: readonly string[];
 }
 
-/** This function gives the index of the `]` that closes the set at `open`, or -1. A set has one character or more. */
-function setEnd(glob: string, open: number): number {
-  const close = glob.indexOf("]", open + 1);
-  return close > open + 1 ? close : -1;
-}
-
-/** This function gives the index of the `}` of each `{` that has one. */
+/**
+ * This function gives the index of the `}` of each `{` that has one.
+ * @throws RangeError when a group is in more than `MAX_DEPTH` groups.
+ */
 function closingBraces(glob: string): Map<number, number> {
   const closes = new Map<number, number>();
   if (!glob.includes("{")) return closes;
@@ -48,7 +48,9 @@ function closingBraces(glob: string): Map<number, number> {
   for (let index = 0; index < glob.length; index++) {
     if (glob[index] === "{") open.push(index);
     const from = glob[index] === "}" ? open.pop() : undefined;
-    if (from !== undefined) closes.set(from, index);
+    if (from === undefined) continue;
+    if (open.length >= MAX_DEPTH) throw new RangeError(`The groups of a glob have more than ${MAX_DEPTH} levels: ${glob.slice(0, 80)}`);
+    closes.set(from, index);
   }
   return closes;
 }
@@ -157,7 +159,9 @@ function segmentsOf(glob: string, { dot, slash }: SourceOptions): Segment[] {
   for (let index = 0; index <= glob.length; index++) {
     const char = glob.charAt(index);
     if (index === glob.length || (char === "/" && !slash)) {
-      segments.push(!slash && glob.slice(first, index) === "**" ? null : texts);
+      const segment = slash ? "" : glob.slice(first, index);
+      // No name is empty. Thus the `*` of `a/*` has one character or more, and the pattern does not match `a/`
+      segments.push(segment === "**" ? null : /^\*+$/.test(segment) ? [`${guard}[^/]`, ""] : texts);
       texts = [""];
       first = index + 1;
       continue;
@@ -175,10 +179,8 @@ function segmentsOf(glob: string, { dot, slash }: SourceOptions): Segment[] {
     }
     const close = char === "[" ? setEnd(glob, index) : -1;
     if (close !== -1) {
-      const set = glob.slice(index + 1, close);
-      const source = /^[!^]/.test(set) ? `^${set.slice(1)}` : set;
       // A set matches "/" only with the option `slash`
-      add(`${start}${slash ? step : "(?!/)"}[${source}]`);
+      add(`${start}${slash ? step : "(?!/)"}${setSource(glob, index, close)}`);
       index = close;
       continue;
     }
@@ -250,9 +252,9 @@ function folderSource(names: GroupNames, glob: string, dot: boolean): string {
   return out;
 }
 
-/** This function gives an expression that matches one of the sources from start to end. */
+/** This function gives an expression that matches one of the sources from start to end. With the flag `u`, one `?` matches one code point. */
 function anyOf(sources: readonly string[]): RegExp {
-  return new RegExp(`^${sources.length === 1 ? sources[0]! : `(?:${sources.join("|")})`}$`);
+  return new RegExp(`^${sources.length === 1 ? sources[0]! : `(?:${sources.join("|")})`}$`, "u");
 }
 
 /** This function gives the expression of the paths that `glob` matches. */

@@ -5,19 +5,25 @@
 
 import { constants, createDeflateRaw, deflateRawSync } from "node:zlib";
 import { Crc32, crc32 } from "./crc32.ts";
-import { centralHeader, dataDescriptor, DOS_FOLDER, endRecords, localHeader, MAX32, UNIX_TYPES, type ArchiveEntryKind, type DataFields, type EntryFields } from "./zip-records.ts";
+import { centralHeader, dataDescriptor, DOS_FOLDER, endRecords, localHeader, MAX16, MAX_SECONDS, UNIX_TYPES, type ArchiveEntryKind, type DataFields, type EntryFields } from "./zip-records.ts";
 import { isStream, WaitingStreams } from "./waiting-streams.ts";
 import { throughTransform } from "./zip-transform.ts";
 
 /** The fields of an entry for the two writers, without its bytes. */
 export interface ZipWriteFields {
-  /** The path in the archive, with `/` separators. The writer writes it in UTF-8 with the UTF-8 flag. */
+  /**
+   * The path in the archive, with `/` separators. The writer writes it in UTF-8 with the UTF-8 flag. Each entry has its own name. A `\`, half
+   * of a surrogate pair and a name of more than 65,535 bytes are errors, because the readers do not agree on such names.
+   */
   readonly name: string;
   /** The kind. The bytes of a symbolic link are its target. The name of a folder ends with `/`. Default: `directory` for such a name with no bytes, else `file`. */
   readonly kind?: ArchiveEntryKind;
   /** The permission bits. Default: `null`, and the archive has no Unix mode for a file or a folder. */
   readonly mode?: number | null;
-  /** The time of the last change of the file. Default: `null`, and the reader gives `null` for the entry. */
+  /**
+   * The time of the last change of the file. Default: `null`, and the reader gives `null` for the entry. The DOS date of such an entry is 0
+   * on purpose, because each valid date is a time that the caller did not give. Some programs show the day 1980-00-00 for it.
+   */
   readonly modified?: Date | null;
   /** The method: 8 (deflate) or 0 (stored). Default: 8. */
   readonly method?: 0 | 8;
@@ -45,10 +51,10 @@ export interface ZipWriteOptions {
   readonly zip64?: "auto" | "always" | undefined;
 }
 
-/** This function gives the DOS date and time of a time in UTC. A time out of the years 1980 to 2107 gives 0 and 0. */
+/** This function gives the DOS date and time of a time in UTC. A time before 1980 gives 0 and 0, and it has the extended field. */
 function dosFields(time: Date): { readonly date: number; readonly time: number } {
   const year = time.getUTCFullYear();
-  if (year < 1980 || year > 2107) return { date: 0, time: 0 };
+  if (year < 1980) return { date: 0, time: 0 };
   const date = ((year - 1980) << 9) | ((time.getUTCMonth() + 1) << 5) | time.getUTCDate();
   return { date, time: (time.getUTCHours() << 11) | (time.getUTCMinutes() << 5) | (time.getUTCSeconds() >>> 1) };
 }
@@ -65,17 +71,29 @@ function externalOf(entry: ZipChunksEntry): number {
   return (((UNIX_TYPES[kind] | mode) << 16) | (kind === "directory" ? DOS_FOLDER : 0)) >>> 0;
 }
 
+/** This function gives the bytes of a name. It throws for a name that a reader does not give back. */
+function nameBytes(name: string): Uint8Array {
+  const shown = JSON.stringify(name.length > 80 ? `${name.slice(0, 80)}…` : name);
+  if (name.includes("\\")) throw new RangeError(`The name ${shown} of an entry has a "\\". Use "/" between the names of the folders.`);
+  if (!name.isWellFormed()) throw new RangeError(`The name ${shown} of an entry has half of a surrogate pair, which UTF-8 does not have.`);
+  const bytes = new TextEncoder().encode(name);
+  if (bytes.length > MAX16) throw new RangeError(`The name ${shown} of an entry has ${bytes.length} bytes, more than the ${MAX16} bytes of the format.`);
+  return bytes;
+}
+
 /** This function gives the fields of the records of an entry whose local header is at `offset`. It throws for a field that is not valid. */
 function fieldsOf(entry: ZipChunksEntry, offset: number): EntryFields {
   const method = entry.method ?? 8;
   if (method !== 0 && method !== 8) throw new RangeError(`The method of the entry "${entry.name}" is ${String(method)}, not 0 or 8.`);
   const external = externalOf(entry);
   const modified = entry.modified ?? null;
-  const seconds = modified === null ? undefined : Math.floor(modified.getTime() / 1000);
-  if (seconds !== undefined && !(seconds >= 0 && seconds <= MAX32)) throw new RangeError(`The time of the entry "${entry.name}" is not in the years 1970 to 2106.`);
+  if (modified !== null && !(modified.getTime() >= 0 && modified.getUTCFullYear() <= 2107)) throw new RangeError(`The time of the entry "${entry.name}" is not in the years 1970 to 2107.`);
+  // The field is a signed number, so a later time has only its DOS time
+  const unix = modified === null ? undefined : Math.floor(modified.getTime() / 1000);
+  const seconds = unix !== undefined && unix <= MAX_SECONDS ? unix : undefined;
   const dos = modified === null ? { date: 0, time: 0 } : dosFields(modified);
   const descriptor = isStream(entry.bytes);
-  return { name: new TextEncoder().encode(entry.name), method, dosTime: dos.time, dosDate: dos.date, seconds, external, descriptor, offset };
+  return { name: nameBytes(entry.name), method, dosTime: dos.time, dosDate: dos.date, seconds, external, descriptor, offset };
 }
 
 /**
@@ -100,12 +118,20 @@ function wholeData(bytes: Uint8Array, method: 0 | 8): { readonly data: readonly 
 /** The central directory of an archive during its write. */
 class Directory {
   readonly #records: Uint8Array[] = [];
+  readonly #names = new Set<string>();
   readonly #always: boolean;
   /** The offset of the next byte of the archive. */
   offset = 0;
 
   constructor(options: ZipWriteOptions) {
     this.#always = options.zip64 === "always";
+  }
+
+  /** This method gives the fields of the next entry. It throws for an entry that is not valid, and for a second entry of one name. */
+  next(entry: ZipChunksEntry): EntryFields {
+    if (this.#names.has(entry.name)) throw new RangeError(`The archive has two entries of the name ${JSON.stringify(entry.name)}. Programs do not agree on the one that they extract.`);
+    this.#names.add(entry.name);
+    return fieldsOf(entry, this.offset);
   }
 
   /** This method counts the bytes of a part of the archive, and gives the part. */
@@ -137,19 +163,20 @@ class Directory {
 /**
  * This function writes a ZIP archive of the entries, in their order. `readZipEntries` reads each entry back with its
  * name, its kind, its mode and its bytes. A time of change has an extended timestamp field, thus the reader gives it to
- * the second. The same entries give the same bytes with the same version of zlib.
+ * the second. The field ends on 2038-01-19. A later time has only its DOS time, which has steps of 2 seconds. The same entries give the same bytes with the same version of zlib.
  *
  * An archive with 65,535 entries or more, or with 4 GiB or more, has ZIP64 records. For a large archive, use `writeZipChunks`.
  *
- * @throws RangeError for a time before 1970 or after 2106, and for a method other than 0 or 8. The function also throws for
+ * @throws RangeError for a time before 1970 or after 2107, and for a method other than 0 or 8. It is also the error of a second entry of
+ * one name. A name with a `\`, with half of a surrogate pair or with more than 65,535 bytes gives this error too. The function also throws for
  * a mode that is not permission bits and for the kind `other`. A folder with bytes, or with no `/` at the end of its name,
  * is an error too.
  */
-export function writeZipEntries(entries: readonly ZipWriteEntry[], options: ZipWriteOptions = {}): Uint8Array {
+export function writeZipEntries(entries: readonly ZipWriteEntry[], options: ZipWriteOptions = {}): Uint8Array<ArrayBuffer> {
   const directory = new Directory(options);
   const parts: Uint8Array[] = [];
   for (const entry of entries) {
-    const fields = fieldsOf(entry, directory.offset);
+    const fields = directory.next(entry);
     const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
     parts.push(directory.local(fields, sizes), ...data.map((part) => directory.put(part)));
     directory.add(fields, sizes);
@@ -182,7 +209,7 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
   try {
     for await (const entry of entries) {
       waiting.add(entry.bytes);
-      const fields = fieldsOf(entry, directory.offset);
+      const fields = directory.next(entry);
       if (!isStream(entry.bytes)) {
         const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
         yield directory.local(fields, sizes);

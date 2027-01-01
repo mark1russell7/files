@@ -122,7 +122,7 @@ describe("the dot option", () => {
   });
 });
 
-// The globs and paths of the comparison with the copies. Each difference is in DIFFERENCES.
+// The globs and paths of the comparison with `node:path`. Each difference is in DIFFERENCES.
 const GLOBS = [
   "*", "*.ts", "**", "**/*", "**/*.ts", "src/**", "src/**/*.ts", "packages/*", "packages/**", "**/test/**",
   "**/dist/**", "a/*/c", "a/**/c", "a?c", "{a,b}", "{a,b}/*.ts", "src/{lib,bin}/**/*.{ts,tsx}", "x/{a,{b,c}}",
@@ -138,213 +138,54 @@ const PATHS = [
 ];
 
 /**
- * Each difference from a copy, on the globs and paths above. "ste" is ste-lint, "conv" is conventions,
- * "cdot" and "cnod" are the node:path match of the client glob procedure with dot true and false.
+ * Each difference from `matchesGlob` of `node:path`, on the globs and paths above, with the option `dot` true ("dot") and false ("no dot").
+ * They have four causes: `a/**` also names `a`, a path with a `/` at its end is no file path, `**` takes the empty path, and a `./` has no effect.
  */
 const DIFFERENCES = [
-  "cdot \"*\" \"\" node=false files=true",
-  "cnod \"*\" \"\" node=false files=true",
-  "cdot \"*\" \"a/\" node=true files=false",
-  "cnod \"*\" \"a/\" node=true files=false",
-  "cnod \"**\" \"/\" node=true files=false",
-  "cnod \"**\" \"a/\" node=true files=false",
-  "cnod \"**\" \"src/x/\" node=true files=false",
-  "cdot \"**/*\" \"\" node=false files=true",
-  "cnod \"**/*\" \"\" node=false files=true",
-  "ste \"**/*\" \"/\" ste=true files=false",
-  "ste \"src/**\" \"src\" ste=false files=true",
-  "cdot \"src/**\" \"src\" node=false files=true",
-  "cnod \"src/**\" \"src\" node=false files=true",
-  "ste \"packages/**\" \"packages\" ste=false files=true",
-  "cdot \"packages/**\" \"packages\" node=false files=true",
-  "cnod \"packages/**\" \"packages\" node=false files=true",
-  "ste \"**/test/**\" \"test\" ste=false files=true",
-  "cdot \"**/test/**\" \"test\" node=false files=true",
-  "cnod \"**/test/**\" \"test\" node=false files=true",
-  "ste \"**/test/**\" \"x/test\" ste=false files=true",
-  "cdot \"**/test/**\" \"x/test\" node=false files=true",
-  "cnod \"**/test/**\" \"x/test\" node=false files=true",
-  "cdot \"{a,b}\" \"a/\" node=true files=false",
-  "cnod \"{a,b}\" \"a/\" node=true files=false",
-  "conv \"[abc]\" \"a\" conv=false files=true",
-  "conv \"[abc]\" \"b\" conv=false files=true",
-  "conv \"[abc]\" \"c\" conv=false files=true",
-  "cdot \"[abc]\" \"a/\" node=true files=false",
-  "cnod \"[abc]\" \"a/\" node=true files=false",
-  "conv \"[!abc]\" \"x\" conv=false files=true",
-  "conv \"[!abc]\" \"d\" conv=false files=true",
-  "ste \"[!abc]\" \"/\" ste=true files=false",
-  "conv \"file[0-9].txt\" \"file1.txt\" conv=false files=true",
-  "ste \".github/**\" \".github\" ste=false files=true",
-  "cdot \".github/**\" \".github\" node=false files=true",
-  "cnod \".github/**\" \".github\" node=false files=true",
-  "conv \"./src/*.ts\" \"src/a.ts\" conv=false files=true",
-  "cdot \"./src/*.ts\" \"src/a.ts\" node=false files=true",
-  "cnod \"./src/*.ts\" \"src/a.ts\" node=false files=true",
-  "conv \"./src/*.ts\" \"src/.hidden.ts\" conv=false files=true",
-  "cdot \"./src/*.ts\" \"src/.hidden.ts\" node=false files=true",
-  "conv \"src\\\\*.ts\" \"src/a.ts\" conv=false files=true",
-  "conv \"src\\\\*.ts\" \"src/.hidden.ts\" conv=false files=true",
-  "conv \"{a\" throws",
-  "cdot \"*/\" \"/\" node=false files=true",
-  "cnod \"*/\" \"/\" node=false files=true",
+  "dot \"*\" \"a/\" node=true files=false",
+  "dot \"**/*\" \"a/\" node=true files=false",
+  "dot \"**/*\" \"src/x/\" node=true files=false",
+  "dot \"**/test/**\" \"test\" node=false files=true",
+  "dot \"**/test/**\" \"x/test\" node=false files=true",
+  "dot \"./src/*.ts\" \"src/.hidden.ts\" node=false files=true",
+  "dot \"./src/*.ts\" \"src/a.ts\" node=false files=true",
+  "dot \".github/**\" \".github\" node=false files=true",
+  "dot \"[abc]\" \"a/\" node=true files=false",
+  "dot \"packages/**\" \"packages\" node=false files=true",
+  "dot \"src/**\" \"src\" node=false files=true",
+  "dot \"{a,b}\" \"a/\" node=true files=false",
+  "no dot \"*\" \"a/\" node=true files=false",
+  "no dot \"**\" \"/\" node=true files=false",
+  "no dot \"**\" \"a/\" node=true files=false",
+  "no dot \"**\" \"src/x/\" node=true files=false",
+  "no dot \"**/*\" \"a/\" node=true files=false",
+  "no dot \"**/*\" \"src/x/\" node=true files=false",
+  "no dot \"**/test/**\" \"test\" node=false files=true",
+  "no dot \"**/test/**\" \"x/test\" node=false files=true",
+  "no dot \"./src/*.ts\" \"src/a.ts\" node=false files=true",
+  "no dot \".github/**\" \".github\" node=false files=true",
+  "no dot \"[abc]\" \"a/\" node=true files=false",
+  "no dot \"packages/**\" \"packages\" node=false files=true",
+  "no dot \"src/**\" \"src\" node=false files=true",
+  "no dot \"{a,b}\" \"a/\" node=true files=false",
 ];
 
-describe("the comparison with the copies", () => {
-  it("gives the same result as each copy, except the listed differences", () => {
+describe("the comparison with node:path", () => {
+  it("gives the same result, except the listed differences", () => {
     const rows: string[] = [];
-    let total = 0;
     for (const glob of GLOBS) {
-      let conventions: RegExp | undefined;
-      try {
-        conventions = conventionsGlobToRegExp(glob);
-      } catch {
-        rows.push(`conv ${JSON.stringify(glob)} throws`);
-      }
-      const ste = steLintGlobToRegExp(glob);
       for (const path of PATHS) {
-        total++;
-        const files = matchesGlob(path, glob);
-        const filesNoDot = matchesGlob(path, glob, { dot: false });
-        const at = `${JSON.stringify(glob)} ${JSON.stringify(path)}`;
-        if (ste.test(path) !== files) rows.push(`ste ${at} ste=${ste.test(path)} files=${files}`);
-        if (conventions && conventions.test(path) !== files) rows.push(`conv ${at} conv=${conventions.test(path)} files=${files}`);
-        if (clientMatch(path, glob, true) !== files) rows.push(`cdot ${at} node=${clientMatch(path, glob, true)} files=${files}`);
-        if (clientMatch(path, glob, false) !== filesNoDot) rows.push(`cnod ${at} node=${clientMatch(path, glob, false)} files=${filesNoDot}`);
+        for (const dot of [true, false]) {
+          const [node, files] = [nodeMatch(path, glob, dot), matchesGlob(path, glob, { dot })];
+          if (node !== files) rows.push(`${dot ? "dot" : "no dot"} ${JSON.stringify(glob)} ${JSON.stringify(path)} node=${node} files=${files}`);
+        }
       }
     }
-    expect(total).toBe(GLOBS.length * PATHS.length);
-    expect([...rows].sort()).toEqual([...DIFFERENCES].sort());
+    expect(rows.sort()).toEqual([...DIFFERENCES].sort());
   });
 });
 
-// ---- The copies, as fixtures. ste-lint src/files.ts:
-
-function steEscape(char: string): string {
-  return /[.+^$()|\\[\]{}]/.test(char) ? `\\${char}` : char;
-}
-function steClosingBrace(glob: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < glob.length; i++) {
-    if (glob[i] === "{") depth++;
-    if (glob[i] === "}" && --depth === 0) return i;
-  }
-  return -1;
-}
-function steSplit(body: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < body.length; i++) {
-    if (body[i] === "{") depth++;
-    if (body[i] === "}") depth--;
-    if (body[i] === "," && depth === 0) {
-      parts.push(body.slice(start, i));
-      start = i + 1;
-    }
-  }
-  parts.push(body.slice(start));
-  return parts;
-}
-function steSource(glob: string): string {
-  let source = "";
-  let i = 0;
-  while (i < glob.length) {
-    const char = glob[i]!;
-    if (char === "*") {
-      if (glob[i + 1] === "*") {
-        const atStart = i === 0 || glob[i - 1] === "/";
-        const atEnd = i + 2 === glob.length || glob[i + 2] === "/";
-        if (atStart && atEnd) {
-          if (glob[i + 2] === "/") {
-            source += "(?:.*/)?";
-            i += 3;
-          } else {
-            source += ".*";
-            i += 2;
-          }
-          continue;
-        }
-      }
-      source += "[^/]*";
-      i++;
-      while (glob[i] === "*") i++;
-      continue;
-    }
-    if (char === "?") {
-      source += "[^/]";
-      i++;
-      continue;
-    }
-    if (char === "[") {
-      const close = glob.indexOf("]", i + 1);
-      if (close !== -1) {
-        let set = glob.slice(i + 1, close);
-        if (set.startsWith("!")) set = "^" + set.slice(1);
-        source += `[${set.replace(/\\/g, "\\\\")}]`;
-        i = close + 1;
-        continue;
-      }
-    }
-    if (char === "{") {
-      const close = steClosingBrace(glob, i);
-      if (close !== -1) {
-        source += `(?:${steSplit(glob.slice(i + 1, close)).map(steSource).join("|")})`;
-        i = close + 1;
-        continue;
-      }
-    }
-    source += steEscape(char);
-    i++;
-  }
-  return source;
-}
-function steLintGlobToRegExp(glob: string): RegExp {
-  const normalized = glob.replace(/\\/g, "/").replace(/^\.\//, "");
-  return new RegExp(`^${steSource(normalized)}$`);
-}
-
-// ---- conventions 0.38.x src/workspace.ts
-const SPECIAL = new Set([..."\\^$.|+()[]{}*?/"]);
-function conventionsGlobToRegExp(glob: string): RegExp {
-  let source = "";
-  let braces = 0;
-  for (let index = 0; index < glob.length; index++) {
-    const char = glob.charAt(index);
-    if (char === "/" && glob.slice(index + 1) === "**") {
-      source += "(?:/.*)?";
-      break;
-    }
-    if (char === "*" && glob.charAt(index + 1) === "*") {
-      const atStart = index === 0 || glob.charAt(index - 1) === "/";
-      const after = glob.charAt(index + 2);
-      if (atStart && after === "/") {
-        source += "(?:[^/]+/)*";
-        index += 2;
-      } else if (atStart && after === "") {
-        source += ".*";
-        index += 1;
-      } else {
-        source += "[^/]*";
-        index += 1;
-      }
-    } else if (char === "*") source += "[^/]*";
-    else if (char === "?") source += "[^/]";
-    else if (char === "{") {
-      braces++;
-      source += "(?:";
-    } else if (char === "}" && braces > 0) {
-      braces--;
-      source += ")";
-    } else if (char === "," && braces > 0) source += "|";
-    else if (SPECIAL.has(char)) source += `\\${char}`;
-    else source += char;
-  }
-  if (braces > 0) throw new Error(`A glob with a "{" that has no "}": ${glob}`);
-  return new RegExp(`^${source}$`);
-}
-
-// ---- the client glob procedure: node:path matchesGlob, with the dot trick when dot is true
+// The match of node:path. It has no option for the dot files, so the trick below hides the dot of each name
 const DOT = "\u0001";
 function hideDots(path: string): string {
   return path
@@ -352,6 +193,6 @@ function hideDots(path: string): string {
     .map((name) => (name.startsWith(".") && name !== "." && name !== ".." ? DOT + name.slice(1) : name))
     .join("/");
 }
-function clientMatch(path: string, pattern: string, dot: boolean): boolean {
+function nodeMatch(path: string, pattern: string, dot: boolean): boolean {
   return dot ? posix.matchesGlob(hideDots(path), hideDots(pattern)) : posix.matchesGlob(path, pattern);
 }

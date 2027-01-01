@@ -1,3 +1,4 @@
+import { seedOf } from "@mark1russell7/rigor-generators";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, resolve, sep, win32 } from "node:path";
@@ -86,6 +87,50 @@ describe("isInside and samePath under the rules of each system", () => {
   });
 });
 
+describe("the rule of macOS", () => {
+  it("has no case of the letters in each function, and the result keeps the case of the path", () => {
+    expect(samePath("/Users/A", "/users/a/", "darwin")).toBe(true);
+    expect(isInside("/Users/A", "/users/a/B", "darwin")).toBe(true);
+    expect(pathInside("/Users/A", "/users/a/Docs/../Work/B.txt", "darwin")).toBe("Work/B.txt");
+    expect(pathInside("/", "/Users/A", "darwin")).toBe("Users/A");
+    expect([pathInside("/Users/A", "/users/a", "darwin"), pathInside("/Users/A", "/users/ab", "darwin"), pathInside("/Users/A", "/Users", "darwin")]).toEqual(["", undefined, undefined]);
+    // The lower case of this letter has two code units
+    expect(pathInside("/İ", "/İ/İB/C", "darwin")).toBe("İB/C");
+  });
+});
+
+describe("the long-path prefix", () => {
+  it.each(["\\\\?\\", "//?/", "\\/?\\"])("is not significant in the form %s", (prefix) => {
+    expect(isInside("C:\\a", `${prefix}c:/A/b`, "win32")).toBe(true);
+    expect(samePath("C:\\a", `${prefix}c:/A/`, "win32")).toBe(true);
+    expect(pathKey(`${prefix}C:/A/`, "win32")).toBe("c:/a");
+    expect(pathKey(`${prefix}unc/Server/Share/a`, "win32")).toBe("//server/share/a");
+    expect(pathInside(`${prefix}UNC\\server\\share`, "//Server/share/B", "win32")).toBe("B");
+  });
+});
+
+describe("samePath and pathKey", () => {
+  const name = fc.constantFrom("a", "A", "b\\c", "b", "c", "É", "é");
+  const end = fc.constantFrom("", "/");
+
+  it.each(["linux", "darwin", "win32"] as const)("give one answer for each two normal paths: %s", (platform) => {
+    const root = platform === "win32" ? "C:/" : "/";
+    const path = fc.tuple(fc.array(name, { minLength: 1, maxLength: 3 }), end).map(([names, slash]) => `${root}${names.join("/")}${slash}`);
+    fc.assert(
+      fc.property(path, path, (one, two) => {
+        expect(samePath(one, two, platform)).toBe(pathKey(one, platform) === pathKey(two, platform));
+        expect(samePath(one, two, platform)).toBe(isInside(one, two, platform) && isInside(two, one, platform));
+      }),
+      { numRuns: 500, seed: seedOf("samePath and pathKey") },
+    );
+  });
+
+  it("keep two files of Linux and macOS with a backslash in a name", () => {
+    expect(pathKey("/srv/a\\b", "linux")).toBe("/srv/a\\b");
+    expect(pathKey("/srv/A\\b", "darwin")).toBe("/srv/a\\b");
+  });
+});
+
 // The cases of portableLinkTarget in @procedures/archive (src/archive.test.ts)
 describe("toPosix", () => {
   it("replaces the separator of Windows, and keeps a \\ of a name on the other systems", () => {
@@ -132,6 +177,7 @@ describe("pathInside", () => {
         if (inside !== undefined) expect(samePath(rules.join(folder, inside), path, platform)).toBe(true);
         if (!names.includes("..")) expect(inside).toBe(names.filter((one) => one !== ".").join("/"));
       }),
+      { seed: seedOf("gives back each path that a join makes") },
     );
   });
 });
@@ -164,7 +210,9 @@ describe("the keys of a path", () => {
   });
 
   it("gives the name that Windows opens: lower case, with no dots and no spaces at the end", () => {
-    for (const name of ["db", "DB", "Db", "db.", "db ", "DB. ", "db\t"]) expect(nameKey(name), JSON.stringify(name)).toBe("db");
+    for (const name of ["db", "DB", "Db", "db.", "db ", "DB. "]) expect(nameKey(name), JSON.stringify(name)).toBe("db");
+    // Windows keeps each other white space
+    expect(["db\t", "db\u00a0", "db\n"].map(nameKey)).toEqual(["db\t", "db\u00a0", "db\n"]);
     expect(nameKey("a.json")).toBe("a.json");
     expect(nameKey(".db")).toBe(".db");
     expect(nameKey("..")).toBe("");

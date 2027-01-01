@@ -6,11 +6,14 @@
 
 ## . (build/index.d.ts): names
 
+type AbortOptions: .#AbortOptions
 type EntryKind: .#EntryKind
 FILE_MODE_FORM: .#FILE_MODE_FORM
+type FindAsyncOptions: .#FindAsyncOptions
 type FindOptions: .#FindOptions
 type FoundEntry: .#FoundEntry
 type GlobOptions: .#GlobOptions
+type IgnoreOptions: .#IgnoreOptions
 type IgnoreRule: .#IgnoreRule
 LEFT_OUT_REASONS: .#LEFT_OUT_REASONS
 type LeftOut: .#LeftOut
@@ -51,6 +54,7 @@ withoutEndSlash: .#withoutEndSlash
 ## ./archive (build/archive.d.ts): names
 
 ARCHIVE_ERROR_KINDS: ./archive#ARCHIVE_ERROR_KINDS
+type AbortOptions: .#AbortOptions
 ArchiveEntry: ./archive#ArchiveEntry
 type ArchiveEntryKind: ./archive#ArchiveEntryKind
 ArchiveError: ./archive#ArchiveError
@@ -97,10 +101,15 @@ zipFileSource: ./archive#zipFileSource
 
 ## ./atomic (build/atomic.d.ts): names
 
+type AbortOptions: .#AbortOptions
 LockRetryOptions: ./atomic#LockRetryOptions
 RenameRetryOptions: ./atomic#RenameRetryOptions
+StaleTempsOptions: ./atomic#StaleTempsOptions
 WINDOWS_RENAME_RETRY_MS: ./atomic#WINDOWS_RENAME_RETRY_MS
 WriteFileAtomicOptions: ./atomic#WriteFileAtomicOptions
+isAtomicTempName: ./atomic#isAtomicTempName
+removeStaleTemps: ./atomic#removeStaleTemps
+removeStaleTempsSync: ./atomic#removeStaleTempsSync
 renameWithRetry: ./atomic#renameWithRetry
 renameWithRetrySync: ./atomic#renameWithRetrySync
 retryWhileLocked: ./atomic#retryWhileLocked
@@ -118,6 +127,7 @@ matchesGlob: .#matchesGlob
 
 ## ./ignore (build/ignore.d.ts): names
 
+IgnoreOptions: .#IgnoreOptions
 IgnoreRule: .#IgnoreRule
 compileIgnore: .#compileIgnore
 isIgnored: .#isIgnored
@@ -190,11 +200,19 @@ withoutEndSlash: .#withoutEndSlash
 
 ## Declarations
 
+### .#AbortOptions
+export interface AbortOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
 ### .#EntryKind
 export type EntryKind = "file" | "directory" | "symlink" | "other";
 
 ### .#FILE_MODE_FORM
 export declare const FILE_MODE_FORM: RegExp;
+
+### .#FindAsyncOptions
+export interface FindAsyncOptions extends FindOptions, AbortOptions {}
 
 ### .#FindOptions
 export interface FindOptions {
@@ -218,6 +236,11 @@ export interface FoundEntry {
 export interface GlobOptions {
   readonly dot?: boolean | undefined;
   readonly slash?: boolean | undefined;
+}
+
+### .#IgnoreOptions
+export interface IgnoreOptions {
+  readonly ignoreCase?: boolean | undefined;
 }
 
 ### .#IgnoreRule
@@ -259,10 +282,11 @@ export interface WalkOptions {
   readonly exclude?: ReadonlySet<string> | undefined;
   readonly skipFolder?: ((path: string) => boolean) | undefined;
   readonly onLeftOut?: ((leftOut: LeftOut) => void) | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 ### .#compileIgnore
-export declare function compileIgnore(text: string, base: string): IgnoreRule[] | null;
+export declare function compileIgnore(text: string, base: string, options?: IgnoreOptions): IgnoreRule[] | null;
 
 ### .#expandHome
 export declare function expandHome(path: string, home?: string): string;
@@ -271,13 +295,13 @@ export declare function expandHome(path: string, home?: string): string;
 export declare function findEntries(options: FindOptions): FoundEntry[];
 
 ### .#findEntriesAsync
-export declare function findEntriesAsync(options: FindOptions): Promise<FoundEntry[]>;
+export declare function findEntriesAsync(options: FindAsyncOptions): Promise<FoundEntry[]>;
 
 ### .#findFiles
 export declare function findFiles(options: FindOptions): string[];
 
 ### .#findFilesAsync
-export declare function findFilesAsync(options: FindOptions): Promise<string[]>;
+export declare function findFilesAsync(options: FindAsyncOptions): Promise<string[]>;
 
 ### .#findUp
 export declare function findUp(name: string, from: string): string | null;
@@ -310,7 +334,7 @@ export declare function isUnderBase(path: string, base: string): boolean;
 export declare function joinUrlPath(...parts: readonly string[]): string;
 
 ### .#lsMode
-export declare function lsMode(mode: string): string;
+export declare function lsMode(mode: string | number): string;
 
 ### .#matchesGlob
 export declare function matchesGlob(path: string, glob: string, options?: GlobOptions): boolean;
@@ -334,7 +358,7 @@ export declare function resolvePath(path: string, base: string, home?: string): 
 export declare function samePath(left: string, right: string, platform?: NodeJS.Platform): boolean;
 
 ### .#statMode
-export declare function statMode(mode: string): string;
+export declare function statMode(mode: string | number): string;
 
 ### .#toPosix
 export declare function toPosix(path: string, separator?: string): string;
@@ -357,7 +381,7 @@ export interface ArchiveEntry {
   readonly kind: ArchiveEntryKind;
   readonly mode: number | null;
   readonly linkTarget: string | null;
-  readonly bytes: Uint8Array;
+  readonly bytes: Uint8Array<ArrayBuffer>;
   readonly modified: Date | null;
 }
 
@@ -369,6 +393,7 @@ export interface ArchiveError {
   readonly kind: ArchiveErrorKind;
   readonly message: string;
   readonly entry?: string;
+  readonly cause?: unknown;
 }
 
 ### ./archive#ArchiveErrorKind
@@ -557,13 +582,13 @@ export interface ZipWriteOptions {
 }
 
 ### ./archive#crc32
-export declare function crc32(bytes: Uint8Array): number;
+export declare function crc32(bytes: Uint8Array, before?: number): number;
 
 ### ./archive#findEscapes
 export declare function findEscapes<Entry extends EscapeEntry>(entries: readonly Entry[]): Array<ArchiveEscape<Entry>>;
 
 ### ./archive#listTarEntries
-export declare function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits?: TarLimits): Promise<TarListResult>;
+export declare function listTarEntries(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, limits?: TarLimits & AbortOptions): Promise<TarListResult>;
 
 ### ./archive#listZipEntries
 export declare function listZipEntries(bytes: Uint8Array, limits?: Pick<ArchiveOptions, "entries" | "folders">): ZipListResult;
@@ -575,7 +600,7 @@ export declare function listZipEntriesFrom(source: ZipSource, limits?: Pick<Arch
 export declare function readZipEntries(bytes: Uint8Array, limits?: ArchiveOptions): ArchiveResult;
 
 ### ./archive#streamZipEntry
-export declare function streamZipEntry(bytes: Uint8Array, name: string, limits?: ZipStreamLimits): ZipStreamResult;
+export declare function streamZipEntry(bytes: Uint8Array, file: string | ZipEntryInfo, limits?: ZipStreamLimits): ZipStreamResult;
 
 ### ./archive#streamZipEntryFrom
 export declare function streamZipEntryFrom(source: ZipSource, entry: ZipEntryInfo, limits?: Pick<ZipStreamLimits, "entryBytes">): Promise<ZipStreamResult>;
@@ -584,19 +609,24 @@ export declare function streamZipEntryFrom(source: ZipSource, entry: ZipEntryInf
 export declare function writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<ZipChunksEntry>, options?: ZipWriteOptions): AsyncGenerator<Uint8Array, void, undefined>;
 
 ### ./archive#writeZipEntries
-export declare function writeZipEntries(entries: readonly ZipWriteEntry[], options?: ZipWriteOptions): Uint8Array;
+export declare function writeZipEntries(entries: readonly ZipWriteEntry[], options?: ZipWriteOptions): Uint8Array<ArrayBuffer>;
 
 ### ./archive#zipFileSource
 export declare function zipFileSource(handle: FileHandle): Promise<ZipSource>;
 
 ### ./atomic#LockRetryOptions
 export interface LockRetryOptions {
-  retryMs?: number | undefined;
+  readonly retryMs?: number | undefined;
 }
 
 ### ./atomic#RenameRetryOptions
 export interface RenameRetryOptions {
-  renameRetryMs?: number | undefined;
+  readonly renameRetryMs?: number | undefined;
+}
+
+### ./atomic#StaleTempsOptions
+export interface StaleTempsOptions {
+  readonly olderThanMs: number;
 }
 
 ### ./atomic#WINDOWS_RENAME_RETRY_MS
@@ -604,26 +634,35 @@ export declare const WINDOWS_RENAME_RETRY_MS = 2e3;
 
 ### ./atomic#WriteFileAtomicOptions
 export interface WriteFileAtomicOptions extends RenameRetryOptions {
-  encoding?: BufferEncoding | undefined;
-  mode?: number | undefined;
-  fsync?: boolean | undefined;
-  tempName?: ((target: string) => string) | undefined;
+  readonly encoding?: BufferEncoding | undefined;
+  readonly mode?: number | undefined;
+  readonly fsync?: boolean | undefined;
+  readonly tempName?: ((target: string) => string) | undefined;
 }
 
+### ./atomic#isAtomicTempName
+export declare function isAtomicTempName(name: string): boolean;
+
+### ./atomic#removeStaleTemps
+export declare function removeStaleTemps(folder: string, options: StaleTempsOptions & AbortOptions): Promise<string[]>;
+
+### ./atomic#removeStaleTempsSync
+export declare function removeStaleTempsSync(folder: string, options: StaleTempsOptions): string[];
+
 ### ./atomic#renameWithRetry
-export declare function renameWithRetry(from: string, to: string, options?: RenameRetryOptions): Promise<void>;
+export declare function renameWithRetry(from: string, to: string, options?: RenameRetryOptions & AbortOptions): Promise<void>;
 
 ### ./atomic#renameWithRetrySync
 export declare function renameWithRetrySync(from: string, to: string, options?: RenameRetryOptions): void;
 
 ### ./atomic#retryWhileLocked
-export declare function retryWhileLocked<T>(operation: () => T | Promise<T>, options?: LockRetryOptions): Promise<T>;
+export declare function retryWhileLocked<T>(operation: () => T | Promise<T>, options?: LockRetryOptions & AbortOptions): Promise<T>;
 
 ### ./atomic#retryWhileLockedSync
 export declare function retryWhileLockedSync<T>(operation: () => T, options?: LockRetryOptions): T;
 
 ### ./atomic#writeFileAtomic
-export declare function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options?: WriteFileAtomicOptions): Promise<void>;
+export declare function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options?: WriteFileAtomicOptions & AbortOptions): Promise<void>;
 
 ### ./atomic#writeFileAtomicSync
 export declare function writeFileAtomicSync(path: string, data: string | Uint8Array, options?: WriteFileAtomicOptions): void;

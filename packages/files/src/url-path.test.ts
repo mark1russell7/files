@@ -1,3 +1,4 @@
+import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { isUnderBase, joinUrlPath, withEndSlash, withoutEndSlash } from "./url-path.ts";
@@ -43,6 +44,7 @@ describe("withoutEndSlash", () => {
         expect(path.startsWith(result)).toBe(true);
         if (result !== "/" && result !== "") expect(result.endsWith("/")).toBe(false);
       }),
+      { seed: seedOf("gives a path that does not end with a slash") },
     );
   });
 });
@@ -79,6 +81,7 @@ describe("withEndSlash", () => {
         expect(withEndSlash(result)).toBe(result);
         expect(withEndSlash(withoutEndSlash(path))).toBe(result);
       }),
+      { seed: seedOf("gives a path with exactly one slash at the end") },
     );
   });
 });
@@ -122,6 +125,24 @@ describe("joinUrlPath", () => {
     expect(joinUrlPath("", "//host/path")).toBe("/host/path");
   });
 
+  it("gives no reference to another host for each text in the parts, with a URL parser as the judge", () => {
+    for (const part of ["\\evil.example", "\t/evil.example", "\n\\evil.example", " //evil.example", "\u0000/\\evil.example", "/\r/evil.example"]) {
+      for (const parts of [[part], ["/", part], ["/", part, "x"], ["\t", part], [" /", part]]) {
+        const result = joinUrlPath(...parts);
+        expect(new URL(result, "https://site.example/a/").host, JSON.stringify(parts)).toBe("site.example");
+      }
+    }
+    expect(joinUrlPath("/", "\\evil.example\\x")).toBe("/%5Cevil.example\\x");
+    expect(joinUrlPath("/docs", "\\a b")).toBe("/docs/\\a b");
+    const text = fc.string({ unit: fc.constantFrom("/", "\\", " ", "\t", "\n", "\r", "\u0000", "\u001f", "a", ".", "@", "?", "#"), maxLength: 6 });
+    fc.assert(
+      fc.property(fc.array(text, { maxLength: 4 }), (parts) => {
+        expect(new URL(joinUrlPath(...parts), "https://site.example/a/").host).toBe("site.example");
+      }),
+      { numRuns: 3000, seed: seedOf("the host of a join") },
+    );
+  });
+
   it("reads long runs of slashes", () => {
     expect(joinUrlPath(`/docs${RUN}`, `${RUN}guide${RUN}`)).toBe("/docs/guide/");
     expect(joinUrlPath(RUN, RUN)).toBe("/");
@@ -136,6 +157,7 @@ describe("joinUrlPath", () => {
         const trail = parts.at(-1)![2] === "" ? "" : "/";
         expect(joined).toBe(`${lead}${parts.map(([, text]) => text).join("/")}${trail}`);
       }),
+      { seed: seedOf("gives the names with one slash between them") },
     );
   });
 });
@@ -190,6 +212,7 @@ describe("isUnderBase", () => {
         const prefix = baseNames.every((each, index) => pathNames[index] === each) && baseNames.length <= pathNames.length;
         expect(isUnderBase(path, base)).toBe(prefix);
       }),
+      { seed: seedOf("is true when the names of the base are the first names of the path") },
     );
   });
 
@@ -199,6 +222,7 @@ describe("isUnderBase", () => {
         const base = `/${baseNames.join("/")}${baseEnd}`;
         expect(isUnderBase(joinUrlPath(base, ...parts.map(([before, text, after]) => `${before}${text}${after}`)), base)).toBe(true);
       }),
+      { seed: seedOf("is true for each join of the base and more parts") },
     );
   });
 });

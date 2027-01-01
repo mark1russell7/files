@@ -15,13 +15,22 @@
  * A path uses `/`, and it is relative to the top of the tree. A folder of a file of rules is relative to the same top.
  */
 
-import { GroupNames, starred } from "./wildcards.ts";
+import { GroupNames, setEnd, setSource, starred } from "./wildcards.ts";
+
+/** The options of the rules. */
+export interface IgnoreOptions {
+  /**
+   * The value `true` compares the letters `A` to `Z` with no case, as git does with `core.ignoreCase`. git sets that option
+   * on Windows and macOS. The default is `false`.
+   */
+  readonly ignoreCase?: boolean | undefined;
+}
 
 /** One compiled rule of a `.gitignore` file. */
 export interface IgnoreRule {
   /**
    * This value is the expression that the subject of the rule must match from start to end. It has one character for each byte of the
-   * UTF-8 form, so it reads a subject with only ASCII characters as it is.
+   * UTF-8 form, so it reads a subject with only ASCII characters as it is. Its flag `i` tells that the rule compares with no case.
    */
   readonly regex: RegExp;
   /** This value tells if the rule includes a path again (a rule that starts with `!`). */
@@ -35,10 +44,15 @@ export interface IgnoreRule {
 }
 
 /**
- * This function compiles the rules of one `.gitignore` text from the folder `base`. It gives `null` when a rule is not
- * certain, for example a POSIX class `[[:alpha:]]` or a set with no end. Then the caller knows that the rules are not complete.
+ * This function compiles the rules of one `.gitignore` text from the folder `base`. It gives `null` when a rule is not certain.
+ * Examples are a POSIX class `[[:alpha:]]` and a set with no end. With `ignoreCase`, a capital letter of a set that is not in a range is
+ * also not certain. For example, git matches no name with the `A` of `[A]`, but it matches `b` with `[A-C]`. Then the caller knows that
+ * the rules are not complete.
+ *
+ * The function cannot read the option `core.ignoreCase` of a repository. Thus the caller gives `ignoreCase`.
  */
-export function compileIgnore(text: string, base: string): IgnoreRule[] | null {
+export function compileIgnore(text: string, base: string, options: IgnoreOptions = {}): IgnoreRule[] | null {
+  const flags = options.ignoreCase === true ? "i" : "";
   const rules: IgnoreRule[] = [];
   // git skips a byte order mark at the start, and it reads the last line as a line with an end
   for (const raw of `${text.replace(/^\uFEFF/, "")}\n`.split(/\r?\n/)) {
@@ -51,9 +65,9 @@ export function compileIgnore(text: string, base: string): IgnoreRule[] | null {
     if (line === "") continue;
     const anchored = line.includes("/");
     if (line.startsWith("/")) line = line.slice(1);
-    const source = globSource(bytesOf(line));
+    const source = globSource(bytesOf(line), flags !== "");
     if (source === null) return null;
-    rules.push({ regex: new RegExp(`^${source}$`), negate, dirOnly, anchored, base });
+    rules.push({ regex: new RegExp(`^${source}$`, flags), negate, dirOnly, anchored, base });
   }
   return rules;
 }
@@ -67,17 +81,23 @@ function withoutEndSpaces(line: string): string {
   return line.slice(0, slashes % 2 === 1 ? end + 1 : end);
 }
 
-/** This function gives the UTF-8 form of a text, with one character for each byte. A text with only ASCII characters stays as it is. */
+/** The first of the 256 characters for the bytes of a text. These characters have no case, and `é` and `É` of Latin-1 have one. */
+const BYTES = 0x2800;
+
+/**
+ * This function gives the UTF-8 form of a text, with one character for each byte. A byte that is ASCII is its own character. Thus a text with
+ * only ASCII characters stays as it is.
+ */
 function bytesOf(text: string): string {
   if (/^[\x00-\x7f]*$/.test(text)) return text;
-  return Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("");
+  return Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte < 0x80 ? byte : BYTES + byte)).join("");
 }
 
 /** One segment of a `**` in a rule. git lets it match an empty name too. */
 const ANY_FOLDER = "(?:[^/]*/)";
 
 /** This function translates one glob of git (wildmatch with the path flag) to the source of a regular expression, or `null`. */
-function globSource(glob: string): string | null {
+function globSource(glob: string, ignoreCase: boolean): string | null {
   const names = new GroupNames();
   const blocks: string[] = [];
   let block = "";
@@ -110,10 +130,12 @@ function globSource(glob: string): string | null {
     } else if (char === "/") endSegment("/");
     else if (char === "?") add("[^/]");
     else if (char === "[") {
-      const set = setAt(glob, at);
-      if (set === null) return null;
-      add(set.source);
-      at = set.end;
+      const end = setEnd(glob, at);
+      const body = glob.slice(at + 1, end);
+      if (end === -1 || body.includes("[:") || body.includes("\\")) return null;
+      if (ignoreCase && hasCapital(body)) return null;
+      add(`(?!/)${setSource(glob, at, end)}`);
+      at = end;
     } else if (char === "\\") {
       at += 1;
       const next = glob[at];
@@ -126,37 +148,25 @@ function globSource(glob: string): string | null {
   return starred(names, ANY_FOLDER, [...blocks, block]);
 }
 
-/** This function translates the set at `open` to its source, with the index of its `]`. It gives `null` for a set with no end, a class or a backslash. */
-function setAt(glob: string, open: number): { readonly source: string; readonly end: number } | null {
-  const negate = glob[open + 1] === "!" || glob[open + 1] === "^";
-  const start = open + (negate ? 2 : 1);
-  // A `]` that is the first character of the set is one of its characters
-  const end = glob.indexOf("]", start + 1);
-  if (end === -1) return null;
-  const body = glob.slice(start, end);
-  if (body.includes("[:") || body.includes("\\")) return null;
-  let chars = "";
-  for (let at = 0; at < body.length; at += 1) {
-    const from = body[at] as string;
-    chars += escapeSet(from);
-    // A range with its ends in the wrong order has only its first character
-    if (body[at + 1] === "-" && at + 2 < body.length) {
-      const to = body[at + 2] as string;
-      if (from <= to) chars += `-${escapeSet(to)}`;
-      at += 2;
-    }
-  }
-  return { source: `(?!/)[${negate ? "^" : ""}${chars}]`, end };
-}
-
-/** This function escapes one character of a set. */
-function escapeSet(char: string): string {
-  return /[\]\\^-]/.test(char) ? `\\${char}` : char;
+/** This function tells if the text of a set has a capital letter that is not in a range. Only the first end of a range in the wrong order stays. */
+function hasCapital(body: string): boolean {
+  return /[A-Z]/.test(body.replace(/(.)-(.)/g, (_range, from: string, to: string) => (from <= to ? "" : from)));
 }
 
 /** This function escapes one character for a regular expression. */
 function escapeRegex(char: string): string {
   return /[.*+?^${}()|[\]\\/]/.test(char) ? `\\${char}` : char;
+}
+
+/** This function tells if the path is in the folder of the rule. */
+function isBelow(path: string, { base, regex }: IgnoreRule): boolean {
+  if (path.startsWith(`${base}/`)) return true;
+  return regex.ignoreCase && path[base.length] === "/" && lower(path.slice(0, base.length)) === lower(base);
+}
+
+/** This function gives the text with the lower case of the letters `A` to `Z`. git does not change other letters. */
+function lower(text: string): string {
+  return text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
 }
 
 /**
@@ -169,7 +179,7 @@ export function isIgnored(path: string, isDir: boolean, rules: readonly IgnoreRu
   const bytes = bytesOf(path) === path ? (text: string): string => text : bytesOf;
   for (const rule of rules) {
     if (rule.dirOnly && !isDir) continue;
-    if (rule.base !== "" && !path.startsWith(`${rule.base}/`)) continue;
+    if (rule.base !== "" && !isBelow(path, rule)) continue;
     const relative = rule.base === "" ? path : path.slice(rule.base.length + 1);
     const subject = rule.anchored ? relative : relative.slice(relative.lastIndexOf("/") + 1);
     if (rule.regex.test(bytes(subject))) result = !rule.negate;
