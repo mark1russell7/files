@@ -443,6 +443,8 @@ export async function* walk(base: string, names: readonly string[], options: Wal
     onLeftOut?.(gone ? { path, reason: "missing", kind: null } : { path, reason: "unreadable", kind, code });
   };
 
+  const own = new Set(names);
+
   async function* visit(name: string, named: boolean): AsyncGenerator<WalkEntry> {
     const path = resolve(base, ...name.split("/"));
     if (seen.has(name)) return;
@@ -458,7 +460,8 @@ export async function* walk(base: string, names: readonly string[], options: Wal
       return failed(path, null, error, named);
     }
     const kind = kindOf(stats);
-    if (kind === "directory" && !named && options.skipFolder?.(path) === true) {
+    // A folder below one name can be another name, and the walk enters each folder of the names
+    if (kind === "directory" && !own.has(name) && options.skipFolder?.(path) === true) {
       onLeftOut?.({ path, reason: "skipped", kind });
       return;
     }

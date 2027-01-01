@@ -5,6 +5,8 @@ import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
+import { spawnSync } from "node:child_process";
+import { inflateRawSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 
 import fc from "fast-check";
@@ -24,6 +26,7 @@ import {
   type ZipStreamResult,
 } from "./archive.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { deflateParts } from "./zip-write.ts";
 
 const utf8 = (value: string): Uint8Array => new TextEncoder().encode(value);
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
@@ -204,6 +207,44 @@ describe("a source", () => {
     expect(await kindOf(recorded(bad), deflated)).toBe("inflate");
     expect(await kindOf(recorded(archive), { ...deflated, size: 3 })).toBe("size");
     expect(await kindOf(recorded(archive), { ...deflated, size: 30 })).toBe("size");
+  });
+});
+
+/** This script prints the name, the size and the first bytes of each entry after the checks of the `zipfile` module of Python. */
+const PYTHON = "import sys, zipfile\nz = zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nfor i in z.infolist(): print(i.filename, i.file_size, z.read(i)[:5].decode())";
+const hasPython = spawnSync("python3", ["-I", "-c", "import zipfile"]).status === 0;
+const hasUnzip = spawnSync("unzip", ["-v"]).status === 0;
+
+describe("the archives of the writers in other programs", () => {
+  const entries = (): ZipChunksEntry[] => [
+    { name: "stream.txt", bytes: chunksOf(utf8("hello ".repeat(5000)), 999), modified: new Date(1_790_000_000_000), mode: 0o644 },
+    { name: "stored.bin", bytes: chunksOf(utf8("plain data"), 3), method: 0 },
+    { name: "array.txt", bytes: utf8("array") },
+  ];
+  const expected = ["stream.txt 30000 hello", "stored.bin 10 plain", "array.txt 5 array"];
+
+  it.skipIf(!hasPython).each<"auto" | "always">(["auto", "always"])("Python reads each entry: zip64 %s", async (zip64) => {
+    await writeFileAtomic(join(folder, "a.zip"), writeZipChunks(entries(), { zip64 }));
+    const run = spawnSync("python3", ["-I", "-c", PYTHON, join(folder, "a.zip")], { encoding: "utf8" });
+    expect([run.status, run.stderr, run.stdout.trim().split(/\r?\n/)]).toEqual([0, "", expected]);
+  });
+
+  it.skipIf(!hasUnzip).each<"auto" | "always">(["auto", "always"])("Info-ZIP finds no error: zip64 %s", async (zip64) => {
+    await writeFileAtomic(join(folder, "a.zip"), writeZipChunks(entries(), { zip64 }));
+    const run = spawnSync("unzip", ["-t", join(folder, "a.zip")], { encoding: "utf8" });
+    expect([run.status, run.stdout]).toEqual([0, expect.stringContaining("No errors detected")]);
+  });
+});
+
+describe("deflateParts", () => {
+  it("gives one deflate stream for each size of the parts, as zlib takes at most 4 GiB in one call", () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ maxLength: 300 }), fc.integer({ min: 1, max: 400 }), (bytes, partSize) => {
+        const parts = deflateParts(bytes, partSize);
+        expect(parts).toHaveLength(Math.max(1, Math.ceil(bytes.length / partSize)));
+        expect(new Uint8Array(inflateRawSync(Buffer.concat(parts)))).toEqual(bytes);
+      }),
+    );
   });
 });
 

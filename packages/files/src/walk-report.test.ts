@@ -340,5 +340,11 @@ describe("the option skipFolder", () => {
     for await (const entry of walk(root, ["a", "node_modules"], { skipFolder, onLeftOut: (one) => leftOut.push(line(one)) })) found.push(entry.name);
     expect(found).toEqual(["a", "a/b.txt", "node_modules", "node_modules/q.js"]);
     expect(leftOut).toEqual(["skipped directory a/node_modules"]);
+    // The folder is a name of its own, below another name. The order of the names does not change the files
+    for (const names of [["a", "a/node_modules"], ["a/node_modules", "a"]]) {
+      const both: string[] = [];
+      for await (const entry of walk(root, names, { skipFolder, onLeftOut: (one) => both.push(line(one)) })) both.push(entry.name);
+      expect(both.sort()).toEqual(["a", "a/b.txt", "a/node_modules", "a/node_modules/p", "a/node_modules/p/i.js"]);
+    }
   });
 });

@@ -3,7 +3,7 @@
  * memory holds one chunk of one entry and the records of the central directory.
  */
 
-import { createDeflateRaw, deflateRawSync } from "node:zlib";
+import { constants, createDeflateRaw, deflateRawSync } from "node:zlib";
 import { Crc32, crc32 } from "./crc32.ts";
 import { centralHeader, dataDescriptor, DOS_FOLDER, endRecords, localHeader, MAX32, UNIX_TYPES, type ArchiveEntryKind, type DataFields, type EntryFields } from "./zip-records.ts";
 import { isStream, WaitingStreams } from "./waiting-streams.ts";
@@ -78,10 +78,23 @@ function fieldsOf(entry: ZipChunksEntry, offset: number): EntryFields {
   return { name: new TextEncoder().encode(entry.name), method, dosTime: dos.time, dosDate: dos.date, seconds, external, descriptor, offset };
 }
 
+/**
+ * This function gives the deflate data of `bytes` in parts of at most `partSize` bytes of input. The parts together are one deflate
+ * stream. One call of zlib takes a length of 32 bits, so an array of 4 GiB or more does not fit in one call.
+ */
+export function deflateParts(bytes: Uint8Array, partSize: number = 2 ** 30): Uint8Array[] {
+  const parts: Uint8Array[] = [];
+  let at = 0;
+  // A sync flush ends a part at a full byte, and only the last part ends the stream
+  for (; bytes.length - at > partSize; at += partSize) parts.push(new Uint8Array(deflateRawSync(bytes.subarray(at, at + partSize), { finishFlush: constants.Z_SYNC_FLUSH })));
+  parts.push(new Uint8Array(deflateRawSync(bytes.subarray(at))));
+  return parts;
+}
+
 /** This function gives the data of an entry from its whole bytes, with its CRC-32 and its sizes. */
-function wholeData(bytes: Uint8Array, method: 0 | 8): { readonly data: Uint8Array; readonly fields: DataFields } {
-  const data = method === 8 ? new Uint8Array(deflateRawSync(bytes)) : bytes;
-  return { data, fields: { crc: crc32(bytes), compressedSize: data.length, size: bytes.length } };
+function wholeData(bytes: Uint8Array, method: 0 | 8): { readonly data: readonly Uint8Array[]; readonly fields: DataFields } {
+  const data = method === 8 ? deflateParts(bytes) : [bytes];
+  return { data, fields: { crc: crc32(bytes), compressedSize: data.reduce((sum, part) => sum + part.length, 0), size: bytes.length } };
 }
 
 /** The central directory of an archive during its write. */
@@ -138,7 +151,7 @@ export function writeZipEntries(entries: readonly ZipWriteEntry[], options: ZipW
   for (const entry of entries) {
     const fields = fieldsOf(entry, directory.offset);
     const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
-    parts.push(directory.local(fields, sizes), directory.put(data));
+    parts.push(directory.local(fields, sizes), ...data.map((part) => directory.put(part)));
     directory.add(fields, sizes);
   }
   // A call with one argument for each record is too large for the stack of a large archive
@@ -173,7 +186,7 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
       if (!isStream(entry.bytes)) {
         const { data, fields: sizes } = wholeData(entry.bytes, fields.method);
         yield directory.local(fields, sizes);
-        if (data.length > 0) yield directory.put(data);
+        for (const part of data) if (part.length > 0) yield directory.put(part);
         directory.add(fields, sizes);
         continue;
       }
