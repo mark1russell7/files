@@ -45,7 +45,8 @@ describe("the sample project in memory", () => {
       const probes = [...treeLog.probes];
       clearLog();
       expect(await findFilesAsync(options)).toEqual(files);
-      expect(treeLog.reads).toEqual(reads);
+      // The async walk reads some folders at the same time, so the sequence can differ. It reads each folder one time
+      expect(treeLog.reads.toSorted()).toEqual(reads.toSorted());
       expect(treeLog.probes).toEqual(probes);
       expect(await findEntriesAsync(options)).toEqual(findEntries(options));
     }
