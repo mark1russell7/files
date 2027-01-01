@@ -234,6 +234,16 @@ describe("writeZipChunks", () => {
     expect(await all(writeZipChunks([]))).toEqual(writeZipEntries([]));
   });
 
+  it("stops the streams of an array when writeFileAtomic fails before the write", async () => {
+    writeFileSync(join(folder, "in.bin"), randomBytes(1000));
+    const opened = (): ReturnType<typeof createReadStream> => createReadStream(join(folder, "in.bin"));
+    const streams = [opened(), opened(), opened()] as const;
+    const target = join(folder, "no-folder", "out");
+    await expect(writeFileAtomic(target, writeZipChunks([{ name: "a", bytes: streams[0] }, { name: "b", bytes: streams[1] }]))).rejects.toMatchObject({ code: "ENOENT", path: expect.stringContaining("no-folder") });
+    await expect(writeFileAtomic(target, streams[2])).rejects.toMatchObject({ code: "ENOENT" });
+    expect(streams.map((stream) => stream.destroyed)).toEqual([true, true, true]);
+  });
+
   it("takes an array of another realm as bytes, not as a stream", async () => {
     const foreign = runInNewContext("[new Uint8Array([104, 105]), new Uint8Array(0)]") as [Uint8Array, Uint8Array];
     expect(foreign[0] instanceof Uint8Array).toBe(false);

@@ -6,14 +6,14 @@ interface NodeStreamParts {
   readonly destroy?: unknown;
 }
 
-/** This function tells if the bytes of an entry are a stream. An array of another realm, for example of `node:vm`, is not a stream. */
-export const isStream = (bytes: Uint8Array | AsyncIterable<Uint8Array>): bytes is AsyncIterable<Uint8Array> => Symbol.asyncIterator in bytes;
+/** This function tells if a value is a stream: an async iterable. An array of bytes is not a stream, also when it is of another realm, for example of `node:vm`. */
+export const isStream = <T>(value: T): value is T & AsyncIterable<Uint8Array> => typeof value === "object" && value !== null && Symbol.asyncIterator in value;
 
 /**
  * This function keeps an early error of a Node stream in the stream. A read stream opens its file at once, and an error with no listener
  * ends the process. With this listener, the loop over the stream gets the error when it starts.
  */
-export function keepEarlyError(stream: unknown): void {
+function keepEarlyError(stream: AsyncIterable<Uint8Array>): void {
   const { on } = stream as NodeStreamParts;
   if (typeof on === "function") on.call(stream, "error", () => undefined);
 }
@@ -29,9 +29,10 @@ export class WaitingStreams {
     this.#waiting.add(bytes);
   }
 
-  /** This method tells that the loop over `stream` starts. From then, the loop releases the stream. */
-  start(stream: AsyncIterable<Uint8Array>): void {
+  /** This generator gives the chunks of `stream`. At its start, the stream does not wait more, and the loop stops it. */
+  async *read(stream: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, undefined> {
     this.#waiting.delete(stream);
+    for await (const chunk of stream) yield chunk;
   }
 
   /** This method stops each stream that waits. An error of a stop is not the error that the caller needs, so the method drops it. */

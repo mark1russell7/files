@@ -26,7 +26,7 @@ import { chmod, open, realpath, rename, stat, unlink, type FileHandle } from "no
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { perform, runAsync, runSync } from "./steps.ts";
-import { keepEarlyError } from "./waiting-streams.ts";
+import { isStream, WaitingStreams } from "./waiting-streams.ts";
 
 /** The options of `retryWhileLocked()` and `retryWhileLockedSync()`. */
 export interface LockRetryOptions {
@@ -359,7 +359,7 @@ function doSync(op: FileOp): unknown {
  * - On Windows, another program can lock the target, the folder or the temporary file for a short time. Then the function
  *   tries the step again. All the steps of the write have `renameRetryMs` together for their retries.
  * - The data can be a stream of chunks. The function writes each chunk, and it does not keep them all in memory.
- * - After a failure, also a failure of the stream, the function removes the temporary file and throws the error.
+ * - After a failure, also a failure of the stream, the function removes the temporary file and throws the error. It stops the stream.
  * - The file keeps the permissions of the target, unless `options.mode` is set. It does not keep the owner.
  * - When the group and the others cannot read the final file, the temporary file gets `0o600` before the write of the data.
  * - When `path` is a symlink, the function replaces the target of the link. A link with no target becomes the new file.
@@ -369,9 +369,11 @@ function doSync(op: FileOp): unknown {
  * The name of the temporary file is `.<name>.<16 hex digits>.tmp`, unless `options.tempName` gives a name.
  */
 export function writeFileAtomic(path: string, data: string | Uint8Array | AsyncIterable<Uint8Array>, options: WriteFileAtomicOptions = {}): Promise<void> {
-  // The write starts after some other steps, and a read stream can fail to open its file before that
-  if (typeof data !== "string") keepEarlyError(data);
-  return runAsync(writeSteps(path, data, options), doAsync);
+  if (!isStream(data)) return runAsync(writeSteps(path, data, options), doAsync);
+  // A step before the write can fail, and a read stream can fail to open its file before the write starts
+  const waiting = new WaitingStreams();
+  waiting.add(data);
+  return runAsync(writeSteps(path, waiting.read(data), options), doAsync).finally(() => waiting.release());
 }
 
 /**

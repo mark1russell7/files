@@ -59,7 +59,7 @@ describe.each(forms)("%s", (_name, write) => {
     const path = join(folder, "data.txt");
     await writeFile(path, "old");
     // A value that is not a string or bytes fails after the temporary file exists
-    await expect(write(path, 42 as unknown as string)).rejects.toThrow();
+    for (const bad of [42, null, undefined]) await expect(write(path, bad as unknown as string)).rejects.toMatchObject({ code: "ERR_INVALID_ARG_TYPE" });
     expect(await readdir(folder)).toEqual(["data.txt"]);
     expect(await readFile(path, "utf8")).toBe("old");
   });

@@ -152,9 +152,8 @@ export function writeZipEntries(entries: readonly ZipWriteEntry[], options: ZipW
   return out;
 }
 
-/** This generator gives the chunks of a stream with bytes, and counts them in `crc`. At its start, the stream leaves `waiting`. */
-async function* counted(chunks: AsyncIterable<Uint8Array>, name: string, crc: Crc32, waiting: WaitingStreams): AsyncGenerator<Uint8Array, void, undefined> {
-  waiting.start(chunks);
+/** This generator gives the chunks of a stream with bytes, and counts them in `crc`. */
+async function* counted(chunks: AsyncIterable<Uint8Array>, name: string, crc: Crc32): AsyncGenerator<Uint8Array, void, undefined> {
   for await (const chunk of chunks) {
     // A read stream with an encoding gives texts, and a text has no CRC-32
     if (Object.prototype.toString.call(chunk) !== "[object Uint8Array]") throw new TypeError(`The stream of the entry "${name}" gave a value that is not a Uint8Array.`);
@@ -181,7 +180,7 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
       yield directory.local(fields);
       const crc = new Crc32();
       const start = directory.offset;
-      const source = counted(entry.bytes, entry.name, crc, waiting);
+      const source = counted(waiting.read(entry.bytes), entry.name, crc);
       for await (const chunk of fields.method === 8 ? throughTransform(source, createDeflateRaw()) : source) yield directory.put(chunk);
       const sizes = { crc: crc.value, compressedSize: directory.offset - start, size: crc.count };
       yield directory.descriptor(sizes);
@@ -202,8 +201,8 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
  * the ZIP64 records are the same as in `writeZipEntries`.
  *
  * An error of a stream or of a check goes to the loop of the caller, also when a read stream cannot open its file. At an error or a
- * `break`, the function stops the stream of the entry and the other streams of an array of entries. It stops no stream when the loop
- * does not start, so use a generator for entries that open files.
+ * `break`, the function stops the stream of the entry and the other streams of an array of entries. When the loop
+ * does not start, the method `return` of the result stops the streams of an array. `writeFileAtomic` calls it after a failure.
  *
  * Give streams that are open before the call in an array. The function does not see the streams of another iterable, for example the
  * values of a `Map`, before their turn. An early error of such a stream ends the process.
@@ -212,5 +211,12 @@ export function writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable
   const waiting = new WaitingStreams();
   // The streams of an array are open before their turn, so each one can fail while the writer reads another one
   if (Array.isArray(entries)) for (const entry of entries as readonly ZipChunksEntry[]) waiting.add(entry.bytes);
-  return archiveChunks(entries, options, waiting);
+  const chunks = archiveChunks(entries, options, waiting);
+  // A generator that did not start does not do its `finally`
+  const end = chunks.return.bind(chunks);
+  chunks.return = async (value) => {
+    await waiting.release();
+    return end(value);
+  };
+  return chunks;
 }
