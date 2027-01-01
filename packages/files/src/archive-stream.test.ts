@@ -4,6 +4,7 @@ import { createReadStream, mkdtempSync, readdirSync, rmSync, writeFileSync } fro
 import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { spawnSync } from "node:child_process";
 import { inflateRawSync } from "node:zlib";
@@ -283,6 +284,17 @@ describe("writeZipChunks", () => {
     await expect(writeFileAtomic(target, writeZipChunks([{ name: "a", bytes: streams[0] }, { name: "b", bytes: streams[1] }]))).rejects.toMatchObject({ code: "ENOENT", path: expect.stringContaining("no-folder") });
     await expect(writeFileAtomic(target, streams[2])).rejects.toMatchObject({ code: "ENOENT" });
     expect(streams.map((stream) => stream.destroyed)).toEqual([true, true, true]);
+  });
+
+  it("stops the streams of an array when a readable of the chunks gets an error before its first read", async () => {
+    writeFileSync(join(folder, "in.bin"), randomBytes(1000));
+    const streams = [createReadStream(join(folder, "in.bin")), createReadStream(join(folder, "in.bin"))] as const;
+    const readable = Readable.from(writeZipChunks([{ name: "a", bytes: streams[0] }, { name: "b", bytes: streams[1] }]));
+    const stop = new Error("the request ended");
+    const failed = new Promise((resolve) => readable.once("error", resolve));
+    readable.destroy(stop);
+    expect(await failed).toBe(stop);
+    expect(streams.map((stream) => stream.destroyed)).toEqual([true, true]);
   });
 
   it("takes an array of another realm as bytes, not as a stream", async () => {

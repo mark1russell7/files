@@ -215,7 +215,8 @@ async function* archiveChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable<
  *
  * An error of a stream or of a check goes to the loop of the caller, also when a read stream cannot open its file. At an error or a
  * `break`, the function stops the stream of the entry and the other streams of an array of entries. When the loop
- * does not start, the method `return` of the result stops the streams of an array. `writeFileAtomic` calls it after a failure.
+ * does not start, the methods `return` and `throw` of the result stop the streams of an array. `writeFileAtomic` and `Readable.from` use them after a
+ * failure.
  *
  * Give streams that are open before the call in an array. The function does not see the streams of another iterable, for example the
  * values of a `Map`, before their turn. An early error of such a stream ends the process.
@@ -227,9 +228,14 @@ export function writeZipChunks(entries: Iterable<ZipChunksEntry> | AsyncIterable
   const chunks = archiveChunks(entries, options, waiting);
   // A generator that did not start does not do its `finally`
   const end = chunks.return.bind(chunks);
+  const fail = chunks.throw.bind(chunks);
   chunks.return = async (value) => {
     await waiting.release();
     return end(value);
+  };
+  chunks.throw = async (error) => {
+    await waiting.release();
+    return fail(error);
   };
   return chunks;
 }
