@@ -133,6 +133,34 @@ describe("the time of an entry", () => {
   });
 });
 
+describe("the name of an entry that is not valid UTF-8", () => {
+  /** This function gives the name of an entry whose one byte is 0x80. The flag 0x0800 tells that the name is UTF-8. */
+  const nameWith = (flags: number): string | undefined => {
+    const result = listZipEntries(
+      archiveWith((view, { central }) => {
+        view.setUint16(central + 8, flags, true);
+        view.setUint8(central + CENTRAL, 0x80);
+      }),
+    );
+    return result.ok ? result.entries[0]?.name : undefined;
+  };
+
+  it("is code page 437 only without the flag of UTF-8", () => {
+    expect([nameWith(0), nameWith(0x0800)]).toEqual(["Ç", "\uFFFD"]);
+  });
+});
+
+describe("the bytes of a stored entry", () => {
+  it("are a copy, so a change of them does not change the archive", () => {
+    const archive = archiveWith(() => undefined);
+    const before = archive.slice();
+    const result = readZipEntries(archive);
+    if (!result.ok) throw new Error(result.error.message);
+    result.entries[0]?.bytes.fill(0);
+    expect(archive).toEqual(before);
+  });
+});
+
 describe("a stream of a stored entry", () => {
   it("gives copies, so a change of a chunk does not change the archive", async () => {
     const archive = archiveWith(() => undefined);

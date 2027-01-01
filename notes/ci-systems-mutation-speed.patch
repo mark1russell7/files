@@ -12,7 +12,7 @@ index e29f7c4..0df0b26 100644
  
 @@ -28,7 +29,8 @@ jobs:
    ci:
-     uses: mark1russell7/template/.github/workflows/reusable-ci.yml@844115e42200b2806af31dcc433e0aa119b4d3bc # main
+     uses: mark1russell7/template/.github/workflows/reusable-ci.yml@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
      with:
 -      os: '["ubuntu-latest", "windows-latest"]'
 +      os: '["ubuntu-latest", "windows-latest", "macos-latest"]'
@@ -74,7 +74,7 @@ index 0000000..c76b1b0
 +      match: ${{ steps.changes.outputs.match }}
 +    steps:
 +      - id: changes
-+        uses: mark1russell7/template/.github/actions/changes@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++        uses: mark1russell7/template/.github/actions/changes@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +        with:
 +          paths: |
 +            mutation.json
@@ -85,7 +85,7 @@ index 0000000..c76b1b0
 +
 +  mutation:
 +    needs: changes
-+    uses: mark1russell7/template/.github/workflows/reusable-mutation.yml@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++    uses: mark1russell7/template/.github/workflows/reusable-mutation.yml@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +    with:
 +      dry-run: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.match == 'true') || inputs.dry-run == true }}
 +      plan-only: ${{ github.event_name == 'pull_request' && needs.changes.outputs.match != 'true' }}
@@ -98,7 +98,7 @@ index 0000000..c76b1b0
 +    timeout-minutes: 10
 +    permissions: {}
 +    steps:
-+      - uses: mark1russell7/template/.github/actions/gate-summary@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++      - uses: mark1russell7/template/.github/actions/gate-summary@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +        with:
 +          needs: ${{ toJSON(needs) }}
 diff --git a/.github/workflows/speed.yml b/.github/workflows/speed.yml
@@ -148,7 +148,7 @@ index 0000000..cf085b3
 +      match: ${{ steps.changes.outputs.match }}
 +    steps:
 +      - id: changes
-+        uses: mark1russell7/template/.github/actions/changes@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++        uses: mark1russell7/template/.github/actions/changes@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +        with:
 +          paths: |
 +            packages/files/src/**
@@ -170,7 +170,7 @@ index 0000000..cf085b3
 +          persist-credentials: false
 +          # The gate makes a worktree of the base commit.
 +          fetch-depth: 0
-+      - uses: mark1russell7/template/.github/actions/setup-pnpm@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++      - uses: mark1russell7/template/.github/actions/setup-pnpm@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +        with:
 +          package-json-file: package.json
 +      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -178,8 +178,8 @@ index 0000000..cf085b3
 +          node-version: "26"
 +          cache: pnpm
 +          cache-dependency-path: pnpm-lock.yaml
-+      - uses: mark1russell7/template/.github/actions/pnpm-install@844115e42200b2806af31dcc433e0aa119b4d3bc # main
-+      - uses: mark1russell7/template/.github/actions/gate-record@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++      - uses: mark1russell7/template/.github/actions/pnpm-install@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
++      - uses: mark1russell7/template/.github/actions/gate-record@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +        with:
 +          mode: start
 +      - name: Time the walks, the globs and the archives against the base commit
@@ -187,7 +187,7 @@ index 0000000..cf085b3
 +          BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
 +        run: node packages/files/bench/speed-gate.ts --base "$BASE" --dir "$RUNNER_TEMP/speed-base"
 +      # The gate record of the read, as the artifact gate-run-*. A read that blocks also keeps its record.
-+      - uses: mark1russell7/template/.github/actions/gate-record@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++      - uses: mark1russell7/template/.github/actions/gate-record@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +        if: always()
 +        with:
 +          mode: upload
@@ -200,7 +200,7 @@ index 0000000..cf085b3
 +    timeout-minutes: 10
 +    permissions: {}
 +    steps:
-+      - uses: mark1russell7/template/.github/actions/gate-summary@844115e42200b2806af31dcc433e0aa119b4d3bc # main
++      - uses: mark1russell7/template/.github/actions/gate-summary@ca945514a1cbabebc74d5382ae0dcc376ce54aee # main
 +        with:
 +          needs: ${{ toJSON(needs) }}
 +          gate: speed

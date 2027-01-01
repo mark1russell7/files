@@ -289,6 +289,16 @@ describe("writeZipChunks", () => {
     expect(await all(writeZipChunks([]))).toEqual(writeZipEntries([]));
   });
 
+  it.each([0, 8] as const)("gives no empty chunk, also when a stream gives one: method %i", async (method) => {
+    const parts = async function* (): AsyncGenerator<Uint8Array> {
+      yield* [utf8(""), utf8("a"), utf8(""), utf8("b"), utf8("")];
+    };
+    const sizes: number[] = [];
+    for await (const chunk of writeZipChunks([{ name: "s", bytes: parts(), method }, { name: "w", bytes: utf8(""), method }])) sizes.push(chunk.length);
+    expect(sizes.length).toBeGreaterThan(4);
+    expect(sizes).not.toContain(0);
+  });
+
   it("stops the streams of an array when writeFileAtomic fails before the write", async () => {
     writeFileSync(join(folder, "in.bin"), randomBytes(1000));
     const opened = (): ReturnType<typeof createReadStream> => createReadStream(join(folder, "in.bin"));

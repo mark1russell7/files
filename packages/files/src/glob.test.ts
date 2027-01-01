@@ -69,6 +69,11 @@ describe("globToRegExp: the wider forms of conventions", () => {
 });
 
 describe("globToRegExp: sets", () => {
+  it("reads a brace in a set as a character of the set, not as a group", () => {
+    const matched = (glob: string): string[] => ["{", "a", ",", "}", "b", "c"].filter((name) => matchesGlob(name, glob));
+    expect(matched("[{a,b}]")).toEqual(["{", "a", ",", "}", "b"]);
+  });
+
   it("does not let a negated set match /", () => {
     expect(matches("a[!b]c", "a/c")).toBe(false);
     expect(matches("a[^b]c", "axc")).toBe(true);
