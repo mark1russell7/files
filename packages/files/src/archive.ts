@@ -241,6 +241,8 @@ function findEnd(view: DataView): number {
  * This function reads the entries of the ZIP archive in `bytes`. It gives each entry in the order of the central
  * directory. It gives the entries of folders only with the option `folders`: the kind `directory` and no bytes.
  *
+ * It refuses an entry with 4 GiB or more of deflate data, also with a higher limit. Use `streamZipEntry` for such an entry.
+ *
  * A name with the UTF-8 flag is read as UTF-8. Another name is read as UTF-8 when its bytes are valid UTF-8, else as code
  * page 437. The time comes from the extended timestamp field when the entry has one. Otherwise the function reads
  * the DOS time of the entry as UTC, because a DOS time has no time zone.
@@ -261,6 +263,8 @@ export function readZipEntries(bytes: Uint8Array, limits: ArchiveOptions = {}): 
     const { name, size, crc, kind, mode } = record;
     if (size > entryLimit) return fail("limit", `The entry has ${size} bytes, more than the limit of ${entryLimit}.`, name);
     if (total + size > totalLimit) return fail("limit", `The entries have more than the limit of ${totalLimit} bytes.`, name);
+    // One call of zlib takes a length of 32 bits, and it reads only a part of longer data with no error
+    if (record.method === 8 && record.compressedSize > MAX32) return fail("limit", `The deflate data of the entry has ${record.compressedSize} bytes. Use streamZipEntry for 4 GiB or more.`, name);
     const located = fromBytes(bytes, locateData(record, bytes.byteLength));
     if (!located.ok) return located;
     const data = bytes.subarray(located.start, located.start + record.compressedSize);

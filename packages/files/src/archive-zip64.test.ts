@@ -144,6 +144,17 @@ describe("an archive of more than 4 GiB", () => {
     expect(open.ok).toBe(true);
   });
 
+  it("refuses deflate data of 4 GiB or more in readZipEntries, which one call of zlib does not take", () => {
+    const archive = (compressedSize: number): Uint8Array => {
+      const directory = centralHeader(fields("large", 0, 8), { crc: 0, compressedSize, size: 5 }, false);
+      return Buffer.concat([directory, endRecords(1, directory.length, 0, false)]);
+    };
+    const refused = readZipEntries(archive(4 * GIB));
+    expect(refused).toMatchObject({ ok: false, error: { kind: "limit", entry: "large", message: expect.stringContaining("streamZipEntry") } });
+    // One byte less passes this check, and the archive has no local header
+    expect(readZipEntries(archive(4 * GIB - 1))).toMatchObject({ ok: false, error: { kind: "bad-record" } });
+  });
+
   it("keeps each value under the limit in its own field, and moves each other one", () => {
     const MAX = 0xffffffff;
     /** This function gives the three values of 32 bits of a central record, and the values of its ZIP64 field. */
