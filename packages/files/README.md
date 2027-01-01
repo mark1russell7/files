@@ -1,6 +1,6 @@
 # @mark1russell7/files
 
-Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file modes, file texts in memory, atomic writes and URL paths. The package uses only `node:` modules and has no dependencies.
+Plain functions for paths, glob patterns, file walks, ZIP and tar archives, file modes, file texts in memory, atomic writes and URL paths. A path as a list of steps has one join for each text form. The package uses only `node:` modules and has no dependencies.
 
 ```sh
 npm install @mark1russell7/files
@@ -356,7 +356,44 @@ The functions read the characters in a loop, with no regular expression. A long 
 
 The functions do not read a query, a fragment, a percent escape or the segments `.` and `..`. `isUnderBase` compares the characters exactly, so `/Docs` is not under `/docs`. It examines a path, not a URL: `//host/docs` is not under `/docs`, but each text is under the root `/`.
 
-A test reads the module graph of each entry for a browser: `./url-path`, `./glob`, `./ignore` and `./mode`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports these functions.
+A test reads the module graph of each entry for a browser: `./url-path`, `./glob`, `./ignore`, `./mode`, `./path` and `./structure`. It bundles the entry with esbuild and fails when a file of the graph imports a Node built-in. The root entry also exports the functions of the first four. It does not export the names of `./path` and `./structure`.
+
+## Paths as lists of steps
+
+A place in a document, the path of a URL and a file path are all lists of steps. The entry `@mark1russell7/files/path` has one type for them, with one join. It imports no module, so a browser can load it.
+
+```ts
+import { DOT_PATH, isPrefixPath, joinPaths, JSON_POINTER, parentPath, readPath, URL_PATH } from "@mark1russell7/files/path";
+
+const user = joinPaths(["users"], ["0"]);      // ["users", "0"]
+parentPath(user);                              // ["users"]
+isPrefixPath(["users"], user);                 // true
+readPath({ users: [{ name: "Ada" }] }, [...user, "name"]); // "Ada"
+
+JSON_POINTER.format(["users", "a/b"]);         // "/users/a~1b"
+DOT_PATH.parse("users.0.name");                // { tag: "ok", value: ["users", "0", "name"] }
+URL_PATH.format(["docs", "a b"]);              // "/docs/a%20b"
+URL_PATH.parse("/docs/..");                    // { tag: "err", error: … }
+```
+
+- `EMPTY_PATH` has no steps, and it changes no path in a join. `parentPath` of the empty path is `undefined`.
+- `isPrefixPath` compares full steps, so `["doc"]` is not a prefix of `["docs"]`.
+- `readPath` gives `undefined` for a place with no value. It reads only own properties, and an index of a list has no zero at the start.
+- A read at the join of two paths gives the same value as two reads, one after the other.
+
+Each text form has `format`, `parse` and `holds`. `parse(format(path))` gives the path again. `format` throws a `RangeError` for a step that the form does not hold. `parse` gives an error as a value, and it does not throw.
+
+| Form | Example | Empty path | Steps with no text |
+| --- | --- | --- | --- |
+| `JSON_POINTER` | `/users/0/a~1b` | the empty text | none |
+| `DOT_PATH` | `users.0.a\.b` | the empty text | the empty step |
+| `URL_PATH` | `/docs/a%20b` | `/` | the empty step, `.`, `..` and half of a surrogate pair |
+| `POSIX_PATH` | `src/index.ts` | `.` | the steps of `URL_PATH`, and a step with a slash or NUL |
+| `ABSOLUTE_POSIX_PATH` | `/etc/hosts` | `/` | the same steps as `POSIX_PATH` |
+
+`parse` of a URL path and of a file path refuses a slash at the end.
+
+The entry `@mark1russell7/files/structure` gives the type as data: the domain, the codecs, the join, the order of the prefixes and the read. The tests give it to the check of `@mark1russell7/structures`, and each law also fails for a wrong operation.
 
 ## File walks
 

@@ -130,6 +130,48 @@ isFileMode: .#isFileMode
 lsMode: .#lsMode
 statMode: .#statMode
 
+## ./path (build/path.d.ts): names
+
+ABSOLUTE_POSIX_PATH: ./path#ABSOLUTE_POSIX_PATH
+DOT_PATH: ./path#DOT_PATH
+EMPTY_PATH: ./path#EMPTY_PATH
+JSON_POINTER: ./path#JSON_POINTER
+POSIX_PATH: ./path#POSIX_PATH
+ParsedPath: ./path#ParsedPath
+Path: ./path#Path
+PathForm: ./path#PathForm
+URL_PATH: ./path#URL_PATH
+isPrefixPath: ./path#isPrefixPath
+joinPaths: ./path#joinPaths
+parentPath: ./path#parentPath
+readPath: ./path#readPath
+
+## ./structure (build/structure.d.ts): names
+
+Action: ./structure#Action
+Carrier: ./structure#Carrier
+Claims: ./structure#Claims
+Codec: ./structure#Codec
+Draw: ./structure#Draw
+Homomorphism: ./structure#Homomorphism
+Monoid: ./structure#Monoid
+Operation: ./structure#Operation
+Order: ./structure#Order
+PATHS: ./structure#PATHS
+PATH_ABSOLUTE_POSIX: ./structure#PATH_ABSOLUTE_POSIX
+PATH_DOT: ./structure#PATH_DOT
+PATH_JOIN: ./structure#PATH_JOIN
+PATH_JOIN_OPPOSITE: ./structure#PATH_JOIN_OPPOSITE
+PATH_JSON_POINTER: ./structure#PATH_JSON_POINTER
+PATH_POSIX: ./structure#PATH_POSIX
+PATH_PREFIX: ./structure#PATH_PREFIX
+PATH_READ: ./structure#PATH_READ
+PATH_TO_POINTER: ./structure#PATH_TO_POINTER
+PATH_URL: ./structure#PATH_URL
+PathType: ./structure#PathType
+Refutation: ./structure#Refutation
+TYPES: ./structure#TYPES
+
 ## ./text-cache (build/text-cache.d.ts): names
 
 CacheCounts: ./text-cache#CacheCounts
@@ -585,6 +627,201 @@ export declare function writeFileAtomic(path: string, data: string | Uint8Array 
 
 ### ./atomic#writeFileAtomicSync
 export declare function writeFileAtomicSync(path: string, data: string | Uint8Array, options?: WriteFileAtomicOptions): void;
+
+### ./path#ABSOLUTE_POSIX_PATH
+export declare const ABSOLUTE_POSIX_PATH: PathForm;
+
+### ./path#DOT_PATH
+export declare const DOT_PATH: PathForm;
+
+### ./path#EMPTY_PATH
+export declare const EMPTY_PATH: Path;
+
+### ./path#JSON_POINTER
+export declare const JSON_POINTER: PathForm;
+
+### ./path#POSIX_PATH
+export declare const POSIX_PATH: PathForm;
+
+### ./path#ParsedPath
+export type ParsedPath = {
+  readonly tag: "ok";
+  readonly value: Path;
+} | {
+  readonly tag: "err";
+  readonly error: string;
+};
+
+### ./path#Path
+export type Path = readonly string[];
+
+### ./path#PathForm
+export interface PathForm {
+  readonly name: string;
+  readonly holds: (step: string) => boolean;
+  readonly format: (path: Path) => string;
+  readonly parse: (text: string) => ParsedPath;
+}
+
+### ./path#URL_PATH
+export declare const URL_PATH: PathForm;
+
+### ./path#isPrefixPath
+export declare function isPrefixPath(prefix: Path, path: Path): boolean;
+
+### ./path#joinPaths
+export declare function joinPaths(...paths: readonly Path[]): Path;
+
+### ./path#parentPath
+export declare function parentPath(path: Path): Path | undefined;
+
+### ./path#readPath
+export declare function readPath(document: unknown, path: Path): unknown;
+
+### ./structure#Action
+export interface Action<A, P> {
+  readonly level: "action";
+  readonly name: string;
+  readonly carrier: Carrier<P>;
+  readonly actor: Monoid<A>;
+  readonly act: Operation<2, (a: A, p: P) => P>;
+  readonly claims: Claims<"actionClosed" | "actionIdentity" | "actionAssociative">;
+}
+
+### ./structure#Carrier
+export interface Carrier<T> {
+  readonly name: string;
+  readonly description: string;
+  readonly exact: true;
+  readonly equals: (a: T, b: T) => boolean;
+  readonly contains: (a: T) => boolean;
+  readonly sample: (random: Draw) => T;
+  readonly show: (a: T) => string;
+}
+
+### ./structure#Claims
+export type Claims<Law extends string> = Readonly<Record<Law, true>>;
+
+### ./structure#Codec
+export interface Codec<T> {
+  readonly level: "codec";
+  readonly name: string;
+  readonly carrier: Carrier<T>;
+  readonly encode: Operation<1, (a: T) => string>;
+  readonly decode: Operation<1, (json: unknown) => {
+    readonly tag: "ok";
+    readonly value: T;
+  } | {
+    readonly tag: "err";
+    readonly error: string;
+  }>;
+  readonly foreign: readonly unknown[];
+  readonly claims: Claims<"encodesToJson" | "decodesBack" | "refusesForeign">;
+}
+
+### ./structure#Draw
+export interface Draw {
+  chance(p: number): boolean;
+  pick<T>(values: readonly T[]): T;
+  int(min: number, max: number): number;
+}
+
+### ./structure#Homomorphism
+export interface Homomorphism<A, B> {
+  readonly level: "homomorphism";
+  readonly name: string;
+  readonly carrier: Carrier<A>;
+  readonly source: Monoid<A>;
+  readonly target: Monoid<B>;
+  readonly map: Operation<1, (a: A) => B>;
+  readonly claims: Claims<"mapClosed" | "keepsOperations" | "keepsIdentities">;
+}
+
+### ./structure#Monoid
+export interface Monoid<T> {
+  readonly level: "monoid";
+  readonly name: string;
+  readonly carrier: Carrier<T>;
+  readonly op: Operation<2, (a: T, b: T) => T>;
+  readonly identity: {
+    readonly name: string;
+    readonly symbol: string;
+    readonly arity: 0;
+    readonly value: T;
+  };
+  readonly claims: Claims<"closed" | "associative" | "leftIdentity" | "rightIdentity">;
+  readonly refuted?: readonly Refutation<T, "commutative">[];
+}
+
+### ./structure#Operation
+export interface Operation<Arity extends number, F> {
+  readonly name: string;
+  readonly symbol: string;
+  readonly arity: Arity;
+  readonly apply: F;
+}
+
+### ./structure#Order
+export interface Order<T> {
+  readonly level: "order";
+  readonly name: string;
+  readonly carrier: Carrier<T>;
+  readonly leq: Operation<2, (a: T, b: T) => boolean>;
+  readonly claims: Claims<"reflexive" | "antisymmetric" | "transitive">;
+  readonly refuted?: readonly Refutation<T, "total">[];
+}
+
+### ./structure#PATHS
+export declare const PATHS: Carrier<Path>;
+
+### ./structure#PATH_ABSOLUTE_POSIX
+export declare const PATH_ABSOLUTE_POSIX: Codec<Path>;
+
+### ./structure#PATH_DOT
+export declare const PATH_DOT: Codec<Path>;
+
+### ./structure#PATH_JOIN
+export declare const PATH_JOIN: Monoid<Path>;
+
+### ./structure#PATH_JOIN_OPPOSITE
+export declare const PATH_JOIN_OPPOSITE: Monoid<Path>;
+
+### ./structure#PATH_JSON_POINTER
+export declare const PATH_JSON_POINTER: Codec<Path>;
+
+### ./structure#PATH_POSIX
+export declare const PATH_POSIX: Codec<Path>;
+
+### ./structure#PATH_PREFIX
+export declare const PATH_PREFIX: Order<Path>;
+
+### ./structure#PATH_READ
+export declare const PATH_READ: Action<Path, Value>;
+
+### ./structure#PATH_TO_POINTER
+export declare const PATH_TO_POINTER: Homomorphism<Path, string>;
+
+### ./structure#PATH_URL
+export declare const PATH_URL: Codec<Path>;
+
+### ./structure#PathType
+export interface PathType {
+  readonly name: string;
+  readonly domain: Carrier<Path>;
+  readonly codecs: readonly Codec<Path>[];
+  readonly structures: readonly (Monoid<Path> | Order<Path> | Action<Path, unknown>)[];
+  readonly maps: readonly Homomorphism<Path, string>[];
+}
+
+### ./structure#Refutation
+export interface Refutation<T, Law extends string> {
+  readonly law: Law;
+  readonly arguments: readonly T[];
+  readonly note: string;
+}
+
+### ./structure#TYPES
+export declare const TYPES: readonly PathType[];
 
 ### ./text-cache#CacheCounts
 export interface CacheCounts {
