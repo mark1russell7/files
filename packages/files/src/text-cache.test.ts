@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { seedOf } from "@mark1russell7/rigor-generators";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pathKey } from "./paths.ts";
 import { cacheBytesFor, DEFAULT_CACHE_BYTES, FileTextCache, filesMark } from "./text-cache.ts";
 
 /** A step that the next read of a file does after its read, as a second program that writes at that time. */
 const between = vi.hoisted(() => ({ step: undefined as (() => void) | undefined }));
 
 /** The parts that replace a part of each stat, as a file system whose clock did not tick and that gave the same file id again. */
-const stat = vi.hoisted(() => ({ parts: undefined as { ino?: number; mtimeMs?: number; ctimeMs?: number } | undefined }));
+const stat = vi.hoisted(() => ({ parts: undefined as { dev?: number; ino?: number; mtimeMs?: number; ctimeMs?: number } | undefined, error: undefined as Error | undefined }));
 
 /** The heap limit of the process, when a test sets it. */
 const heap = vi.hoisted(() => ({ limit: undefined as number | undefined }));
@@ -25,6 +26,7 @@ vi.mock("node:fs", async (load) => {
   return {
     ...fs,
     statSync: ((...args: Parameters<typeof fs.statSync>) => {
+      if (stat.error) throw stat.error;
       const stats = fs.statSync(...args);
       return stats === undefined || stat.parts === undefined ? stats : Object.assign(stats, stat.parts);
     }) as typeof fs.statSync,
@@ -48,10 +50,14 @@ beforeEach(() => {
 afterEach(() => {
   between.step = undefined;
   stat.parts = undefined;
+  stat.error = undefined;
   heap.limit = undefined;
   vi.useRealTimers();
   rmSync(root, { recursive: true, force: true });
 });
+
+/** The part of the limit that a file uses with the text of `length` characters: a fixed cost, the key and the text. */
+const cost = (name: string, length: number): number => 250 + pathKey(at(name)).length + length;
 
 /** One fixed time in whole seconds, so two files have the same write time. */
 const T = 1_790_000_000;
@@ -96,13 +102,43 @@ describe("FileTextCache", () => {
     expect(cache.counts()).toMatchObject({ hits: 0, reads: 2, entries: 1, bytes: 3 });
   });
 
-  it("keeps no entry when the file changes during the read", () => {
+  it("reads again when the file changes during the read, and gives the text and the stats of one version", () => {
     writeFileSync(at("a"), "old");
     const cache = new FileTextCache();
     between.step = () => writeFileSync(at("a"), "longer");
-    expect(cache.read(at("a")).text).toBe("old");
-    expect(cache.counts()).toMatchObject({ entries: 0, bytes: 0 });
-    expect(cache.read(at("a")).text).toBe("longer");
+    const { text, stats } = cache.read(at("a"));
+    expect([text, stats.size]).toEqual(["longer", 6]);
+    expect(cache.counts()).toMatchObject({ entries: 1, bytes: 6, reads: 1, readBytes: 9 });
+  });
+
+  it("keeps no entry for a file that changes during each read, and gives the stats from before the read", () => {
+    writeFileSync(at("a"), "1");
+    const cache = new FileTextCache();
+    let writes = 1;
+    const write = (): void => {
+      writes += 1;
+      writeFileSync(at("a"), "1".repeat(writes));
+      between.step = write;
+    };
+    between.step = write;
+    const { text, stats } = cache.read(at("a"));
+    between.step = undefined;
+    expect([text, stats.size, writes]).toEqual(["111", 3, 4]);
+    expect(cache.counts()).toMatchObject({ entries: 0, bytes: 0, reads: 1 });
+    expect(cache.read(at("a")).text).toBe("1111");
+  });
+
+  it("reads again when another file system is at the path", () => {
+    muchLater();
+    writeFileSync(at("a"), "one");
+    stat.parts = { dev: 1, ino: 7, mtimeMs: T, ctimeMs: T };
+    const cache = new FileTextCache();
+    cache.read(at("a"));
+    writeFileSync(at("a"), "two");
+    const mark = filesMark([at("a")]);
+    stat.parts = { ...stat.parts, dev: 2 };
+    expect(cache.read(at("a")).text).toBe("two");
+    expect(filesMark([at("a")])).not.toBe(mark);
   });
 
   it("reads again after forget and after clear, and forget of an unknown file does nothing", () => {
@@ -130,7 +166,7 @@ describe("FileTextCache", () => {
 
   it("holds at most maxBytes, and removes the entry with the oldest read first", () => {
     muchLater();
-    const cache = new FileTextCache(10);
+    const cache = new FileTextCache(2 * cost("a", 5));
     for (const name of ["a", "b", "c"]) writeFileSync(at(name), "12345");
     cache.read(at("a"));
     cache.read(at("b"));
@@ -144,8 +180,16 @@ describe("FileTextCache", () => {
     expect(cache.counts()).toMatchObject({ reads: 4, evictions: 2 });
   });
 
+  it("has a limit also for empty files", () => {
+    muchLater();
+    const cache = new FileTextCache(2 * cost("a", 0));
+    for (const name of ["a", "b", "c"]) writeFileSync(at(name), "");
+    for (const name of ["a", "b", "c"]) cache.read(at(name));
+    expect(cache.counts()).toMatchObject({ entries: 2, bytes: 0, evictions: 1 });
+  });
+
   it("gives a file larger than the limit, removes no other entry for it, and keeps it out of memory", () => {
-    const cache = new FileTextCache(5);
+    const cache = new FileTextCache(cost("small", 5));
     writeFileSync(at("small"), "1234");
     writeFileSync(at("large"), "123456");
     cache.read(at("small"));
@@ -168,7 +212,8 @@ describe("FileTextCache", () => {
       fc.record({ kind: fc.constant("clear" as const) }),
     );
     fc.assert(
-      fc.property(fc.array(step, { maxLength: 30 }), fc.integer({ min: 0, max: 20 }), (steps, limit) => {
+      fc.property(fc.array(step, { maxLength: 30 }), fc.integer({ min: 0, max: 20 }), fc.nat(3), (steps, text, files) => {
+        const limit = files * cost("a", 0) + text;
         for (const file of ["a", "b", "c"]) replaceWithSameTime(at(file), file);
         const cache = new FileTextCache(limit);
         for (const one of steps) {
@@ -177,7 +222,7 @@ describe("FileTextCache", () => {
           else if (one.kind === "forget") cache.forget(at(one.name));
           else cache.clear();
           const { bytes, entries } = cache.counts();
-          expect(bytes).toBeLessThanOrEqual(limit);
+          expect(entries * cost("a", 0) + bytes).toBeLessThanOrEqual(limit);
           expect(bytes).toBeGreaterThanOrEqual(0);
           if (entries === 0) expect(bytes).toBe(0);
         }
@@ -278,7 +323,7 @@ describe("the limit of the cache", () => {
 
   it("follows the data after fit: a larger limit holds more", () => {
     muchLater();
-    const cache = new FileTextCache(10);
+    const cache = new FileTextCache(cost("a", 7));
     for (const name of ["a", "b"]) writeFileSync(at(name), "1234567");
     cache.read(at("a"));
     cache.fit(100);
@@ -288,12 +333,12 @@ describe("the limit of the cache", () => {
   });
 
   it("removes the oldest entries at once when fit gives a lower limit", () => {
-    const cache = new FileTextCache(1000);
+    const cache = new FileTextCache(5000);
     for (const name of ["a", "b", "c"]) writeFileSync(at(name), "12345");
     for (const name of ["a", "b", "c"]) cache.read(at(name));
-    heap.limit = 80;
+    heap.limit = 8 * 2 * cost("a", 5);
     cache.fit(100);
-    expect(cache.maxBytes).toBe(10);
+    expect(cache.maxBytes).toBe(2 * cost("a", 5));
     expect(cache.counts()).toMatchObject({ entries: 2, bytes: 10, evictions: 1 });
   });
 });
@@ -305,7 +350,7 @@ describe("filesMark", () => {
     const files = [at("a"), at("b")];
     const marks = [filesMark(files)];
     expect(filesMark(files)).toBe(marks[0]);
-    expect(marks[0]).toContain(`${at("b")} absent`);
+    expect(marks[0]).toContain(JSON.stringify([at("b"), "absent"]));
     replaceWithSameTime(at("a"), "two");
     marks.push(filesMark(files));
     replaceWithSameTime(at("b"), "x");
@@ -314,6 +359,20 @@ describe("filesMark", () => {
     marks.push(filesMark(files));
     expect(new Set(marks).size).toBe(4);
     expect(filesMark([])).toBe("");
+  });
+
+  it("is another one for each other list of files, also with a line break in a name", () => {
+    const lists = [["a", "b"], ["a\n[\"b\",\"absent\"]"], ["a absent\nb"], ["a"], ["b", "a"]].map((names) => names.map(at));
+    expect(new Set(lists.map(filesMark)).size).toBe(lists.length);
+  });
+
+  it("tells absent for a path under a file, and throws each other error", () => {
+    writeFileSync(at("a"), "x");
+    expect(filesMark([join(at("a"), "b")])).toBe(JSON.stringify([join(at("a"), "b"), "absent"]));
+    stat.error = Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
+    expect(filesMark([at("a")])).toBe(JSON.stringify([at("a"), "absent"]));
+    stat.error = Object.assign(new Error("EACCES"), { code: "EACCES" });
+    expect(() => filesMark([at("a")])).toThrow("EACCES");
   });
 
   it("is another one at each call while a file has a change that is not old", () => {

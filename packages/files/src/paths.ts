@@ -33,12 +33,12 @@ function rulesOf(platform: NodeJS.Platform): typeof posix {
 }
 
 /**
- * This function removes the long-path prefix of Windows. `\\?\C:\a` becomes `C:\a`, and `\\?\UNC\server\share`
- * becomes `\\server\share`. On the other systems, the path does not change.
+ * This function removes the long-path prefix of Windows, with each form of its separators. `\\?\C:\a` becomes `C:\a`, and
+ * `\\?\UNC\server\share` becomes `\\server\share`. On the other systems, the path does not change.
  */
 function withoutLongPrefix(path: string, platform: NodeJS.Platform): string {
   if (platform !== "win32") return path;
-  return path.replace(/^\\\\\?\\UNC\\/iu, "\\\\").replace(/^\\\\\?\\/u, "");
+  return path.replace(/^[\\/]{2}\?[\\/]UNC[\\/]/iu, "\\\\").replace(/^[\\/]{2}\?[\\/]/u, "");
 }
 
 /**
@@ -46,30 +46,40 @@ function withoutLongPrefix(path: string, platform: NodeJS.Platform): string {
  * text. For a path outside `folder`, it gives `undefined`, so compare the result with `undefined`. The two paths are absolute.
  *
  * The rules of `platform` apply, as in `isInside`. The result keeps the case of `path`. A name can start with two dots:
- * `..x` in `folder` is inside. The function reads no disk, so it does not follow a link.
+ * `..x` in `folder` is inside. The function reads no disk, so it does not follow a link. `isInside` tells the safe use.
  */
 export function pathInside(folder: string, path: string, platform: NodeJS.Platform = HOST): string | undefined {
   const rules = rulesOf(platform);
-  const rel = rules.relative(withoutLongPrefix(folder, platform), withoutLongPrefix(path, platform));
+  const from = withoutLongPrefix(folder, platform);
+  const to = withoutLongPrefix(path, platform);
+  // The posix rules know no system without the case of the letters. Lower case can change the length of a name, so the names give the result
+  const rel = platform === "darwin" ? rules.relative(from.toLowerCase(), to.toLowerCase()) : rules.relative(from, to);
   if (rules.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${rules.sep}`)) return undefined;
-  return toPosix(rel, rules.sep);
+  if (platform !== "darwin" || rel === "") return toPosix(rel, rules.sep);
+  return rules.resolve(to).split("/").slice(-rel.split("/").length).join("/");
 }
 
 /**
  * This function tells if `path` is `folder` or a path in `folder`. The two paths are absolute.
  * The rules of `platform` apply, also on a host of another system. The default is the system of the host, and posix outside Node.js.
- * On Windows, the case of the letters, the separator (`\` or `/`) and the long-path prefix `\\?\` are not significant.
+ * On Windows, the case of the letters, the separator (`\` or `/`) and the long-path prefix `\\?\` are not significant. On macOS, the
+ * case of the letters is not significant.
+ *
+ * The function resolves `.` and `..`, and it reads no disk. Thus a link in `folder` can go to a place outside. For a path that a user
+ * gives, first take the `realpath` of `folder` and of the parent folder of `path`.
  */
 export function isInside(folder: string, path: string, platform: NodeJS.Platform = HOST): boolean {
   return pathInside(folder, path, platform) !== undefined;
 }
 
 /**
- * This function tells if the two absolute paths name the same file or folder. A separator at the end is not significant.
- * The rules of `platform` apply, as in `isInside`.
+ * This function tells if the two absolute paths name the same file or folder. Two paths are the same when their keys from `pathKey` are
+ * equal after the function resolves `.` and `..`. Thus a separator at the end is not significant.
  */
 export function samePath(left: string, right: string, platform: NodeJS.Platform = HOST): boolean {
-  return rulesOf(platform).relative(withoutLongPrefix(left, platform), withoutLongPrefix(right, platform)) === "";
+  const { resolve: absolute } = rulesOf(platform);
+  const [one, two] = [left, right].map((path) => pathKey(absolute(withoutLongPrefix(path, platform)), platform));
+  return one === two;
 }
 
 /**
@@ -81,13 +91,14 @@ export function toPosix(path: string, separator: string = sep): string {
 }
 
 /**
- * This function gives the key of a path for a map or a set: `/` separators, and lower case on Windows and macOS.
+ * This function gives the key of a path for a map or a set: lower case on Windows and macOS, and `/` separators on Windows. On the other
+ * systems, a `\` is a part of a name, and the key keeps it.
  * The key has no separator at its end, except for a root (`/` or `c:/`), and no long-path prefix of Windows. Thus two
  * normal absolute paths that `samePath` finds equal have one key.
  * The rules of `platform` apply. The default is the system of the host. The function does not resolve `.` and `..`.
  */
 export function pathKey(path: string, platform: NodeJS.Platform = HOST): string {
-  const slashes = withoutLongPrefix(path, platform).replaceAll("\\", "/");
+  const slashes = toPosix(withoutLongPrefix(path, platform), rulesOf(platform).sep);
   const root = platform === "win32" && slashes.charAt(1) === ":" ? 3 : 1;
   let end = slashes.length;
   while (end > root && slashes.charAt(end - 1) === "/") end -= 1;
@@ -97,12 +108,13 @@ export function pathKey(path: string, platform: NodeJS.Platform = HOST): string 
 
 /**
  * This function gives the name of one file or folder as Windows opens it: lower case, with no dots and no spaces at the end.
- * Thus `DB`, `db.` and `db ` give `db`. A guard that refuses a name compares this key on each platform.
+ * Thus `DB`, `db.` and `db ` give `db`. Another white space, for example a tab, is a part of the name. A guard that refuses a name
+ * compares this key on each platform.
  * The function does not know the short names (`PROGRA~1`) and the streams (`a.txt:b`) of Windows.
  */
 export function nameKey(name: string): string {
   let end = name.length;
-  while (end > 0 && /[.\s]/.test(name.charAt(end - 1))) end -= 1;
+  while (end > 0 && /[. ]/.test(name.charAt(end - 1))) end -= 1;
   return name.slice(0, end).toLowerCase();
 }
 

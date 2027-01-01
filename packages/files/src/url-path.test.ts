@@ -125,6 +125,24 @@ describe("joinUrlPath", () => {
     expect(joinUrlPath("", "//host/path")).toBe("/host/path");
   });
 
+  it("gives no reference to another host for each text in the parts, with a URL parser as the judge", () => {
+    for (const part of ["\\evil.example", "\t/evil.example", "\n\\evil.example", " //evil.example", "\u0000/\\evil.example", "/\r/evil.example"]) {
+      for (const parts of [[part], ["/", part], ["/", part, "x"], ["\t", part], [" /", part]]) {
+        const result = joinUrlPath(...parts);
+        expect(new URL(result, "https://site.example/a/").host, JSON.stringify(parts)).toBe("site.example");
+      }
+    }
+    expect(joinUrlPath("/", "\\evil.example\\x")).toBe("/%5Cevil.example\\x");
+    expect(joinUrlPath("/docs", "\\a b")).toBe("/docs/\\a b");
+    const text = fc.string({ unit: fc.constantFrom("/", "\\", " ", "\t", "\n", "\r", "\u0000", "\u001f", "a", ".", "@", "?", "#"), maxLength: 6 });
+    fc.assert(
+      fc.property(fc.array(text, { maxLength: 4 }), (parts) => {
+        expect(new URL(joinUrlPath(...parts), "https://site.example/a/").host).toBe("site.example");
+      }),
+      { numRuns: 3000, seed: seedOf("the host of a join") },
+    );
+  });
+
   it("reads long runs of slashes", () => {
     expect(joinUrlPath(`/docs${RUN}`, `${RUN}guide${RUN}`)).toBe("/docs/guide/");
     expect(joinUrlPath(RUN, RUN)).toBe("/");

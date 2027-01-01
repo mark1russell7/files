@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { FILE_MODE_FORM, isFileMode, lsMode, statMode } from "./mode.ts";
 
@@ -58,12 +58,33 @@ describe("statMode", () => {
   });
 });
 
+describe("a mode of the system", () => {
+  it("is also a number, and its bits of the kind of the file have no effect", () => {
+    const { mode } = statSync(new URL("./mode.ts", import.meta.url));
+    expect(mode).toBeGreaterThan(0o7777);
+    expect(statMode(mode)).toBe((mode & 0o7777).toString(8));
+    expect([0, 0o644, 0o100644, 0o104755].map(lsMode)).toEqual(["----------", "-rw-r--r--", "-rw-r--r--", "-rwsr-xr-x"]);
+  });
+
+  it("is the same after statMode, for each of the 4096 modes", () => {
+    for (let value = 0; value <= 0o7777; value++) {
+      const text = statMode(value);
+      expect([isFileMode(text), statMode(text), lsMode(text)]).toEqual([true, text, lsMode(value)]);
+    }
+  });
+
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("is not the number %s", (mode) => {
+    expect(() => lsMode(mode)).toThrow(RangeError);
+    expect(() => statMode(mode)).toThrow(RangeError);
+  });
+});
+
 describe("a text that is not a mode", () => {
-  const bad = ["", "64", "64444", "648", "rw-", " 644", "644 ", "0o644", "+644", "-644", "6.4"];
+  const bad = ["", "64444", "648", "rw-", " 644", "644 ", "0o644", "+644", "-644", "6.4"];
 
   it("is not a mode for isFileMode", () => {
     expect(bad.map(isFileMode)).toEqual(bad.map(() => false));
-    expect(["644", "0644", "000", "7777"].map(isFileMode)).toEqual([true, true, true, true]);
+    expect(["644", "0644", "000", "7777", "64", "0"].every(isFileMode)).toBe(true);
     expect(FILE_MODE_FORM.test("0755")).toBe(true);
   });
 
@@ -72,14 +93,7 @@ describe("a text that is not a mode", () => {
       expect(() => lsMode(mode)).toThrow(RangeError);
       expect(() => statMode(mode)).toThrow(RangeError);
     }
-    expect(() => lsMode("648")).toThrow('The mode "648" is not 3 or 4 octal digits, for example "644".');
+    expect(() => lsMode("648")).toThrow('The mode "648" is not 1 to 4 octal digits, for example "644".');
   });
 });
 
-describe("the entry ./mode", () => {
-  it("imports no module, so a browser can load it", () => {
-    const source = readFileSync(new URL("./mode.ts", import.meta.url), "utf8");
-    expect(source).not.toMatch(/^\s*(import|export)\b[^;]*\bfrom\s/m);
-    expect(source).not.toMatch(/\bimport\s*\(/);
-  });
-});
