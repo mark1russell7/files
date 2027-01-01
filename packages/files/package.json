@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package",
   "name": "@mark1russell7/files",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Paths, globs and folder walks on the node: modules only: the home folder, a path inside a folder, find-up, glob patterns to regular expressions, file walks with excludes, ZIP archives in memory or in a file, the entries of tar archives, file modes in the forms of ls -l and stat, a cache of the text of files, an atomic write of a file, the slashes, joins and base tests of URL paths, and a path as a list of steps with its text forms.",
   "keywords": [
     "path",
